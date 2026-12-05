@@ -40,7 +40,11 @@ func cmdUser(path string, args []string, out io.Writer) error {
 		if sub == "disable" {
 			status = model.StatusDisabled
 		}
-		if err := svc.SetStatus(args[0], status); err != nil {
+		id, err := svc.IDByName(args[0])
+		if err != nil {
+			return err
+		}
+		if err := svc.SetStatus(id, status); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "已%s用户 %s（运行中的服务最多 %s 后生效）\n", map[string]string{"enable": "启用", "disable": "禁用"}[sub], args[0], e.cfg.Cache.RefreshInterval)
@@ -49,7 +53,11 @@ func cmdUser(path string, args []string, out io.Writer) error {
 		if len(args) != 1 {
 			return errors.New("用法：frp-auth user reset-token <用户名>")
 		}
-		tok, err := svc.ResetToken(args[0])
+		id, err := svc.IDByName(args[0])
+		if err != nil {
+			return err
+		}
+		tok, err := svc.ResetToken(id)
 		if err != nil {
 			return err
 		}
@@ -63,7 +71,11 @@ func cmdUser(path string, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return svc.SetExpire(args[0], t)
+		id, err := svc.IDByName(args[0])
+		if err != nil {
+			return err
+		}
+		return svc.SetExpire(id, t)
 	case "domain":
 		return userDomain(svc, args, out)
 	case "config":
@@ -76,7 +88,11 @@ func cmdUser(path string, args []string, out io.Writer) error {
 		if len(pos) != 1 {
 			return errors.New("用法：frp-auth user config <用户名> [--example ssh,web]")
 		}
-		b, err := svc.RenderConfig(pos[0], splitCSV(*examples), time.Now())
+		id, err := svc.IDByName(pos[0])
+		if err != nil {
+			return err
+		}
+		b, err := svc.RenderConfig(id, splitCSV(*examples), time.Now())
 		if err != nil {
 			return err
 		}
@@ -108,10 +124,12 @@ func userAdd(cfg *config.Config, svc *usersvc.Service, args []string, out io.Wri
 		return errors.New("用法：frp-auth user add <用户名> [选项]")
 	}
 	p := usersvc.CreateParams{
-		Username: pos[0], DisplayName: *display, MaxProxies: *maxProxies, AllowedTypes: splitCSV(*types),
-		BandwidthLimit: *bandwidth, MonthlyQuotaBytes: int64(*quotaGB * (1 << 30)),
-		AllowedVisitorCIDRs: splitCSV(*cidrs), Note: *note,
-		Subdomains: splitCSV(*subs), CustomDomains: splitCSV(*customs),
+		Params: usersvc.Params{
+			DisplayName: *display, MaxProxies: *maxProxies, AllowedTypes: splitCSV(*types),
+			BandwidthLimit: *bandwidth, MonthlyQuotaBytes: int64(*quotaGB * (1 << 30)),
+			AllowedVisitorCIDRs: splitCSV(*cidrs), Note: *note,
+		},
+		Username: pos[0], Subdomains: splitCSV(*subs), CustomDomains: splitCSV(*customs),
 	}
 	if *ports != "" {
 		if p.PortMin, p.PortMax, err = config.ParsePortRange(*ports); err != nil {
@@ -161,11 +179,23 @@ func userList(e *env, out io.Writer) error {
 func userDomain(svc *usersvc.Service, args []string, out io.Writer) error {
 	switch {
 	case len(args) == 4 && args[0] == "add":
-		if err := svc.AddDomain(args[1], args[2], args[3]); err != nil {
+		id, err := svc.IDByName(args[1])
+		if err != nil {
+			return err
+		}
+		if _, err := svc.AddDomain(id, args[2], args[3]); err != nil {
 			return err
 		}
 	case len(args) == 3 && args[0] == "rm":
-		if err := svc.RemoveDomain(args[1], args[2]); err != nil {
+		id, err := svc.IDByName(args[1])
+		if err != nil {
+			return err
+		}
+		did, err := svc.DomainIDByValue(id, args[2])
+		if err != nil {
+			return err
+		}
+		if err := svc.RemoveDomain(id, did); err != nil {
 			return err
 		}
 	default:
