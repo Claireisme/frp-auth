@@ -66,6 +66,14 @@ func cmdServe(path string) error {
 		return err
 	}
 	defer e.store.Close()
+	if path != "" {
+		if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 {
+			slog.Warn("配置文件含密钥，权限应为 600", "path", path, "mode", st.Mode().Perm().String())
+		}
+	}
+	if os.Geteuid() == 0 {
+		slog.Warn("不建议以 root 运行 frp-auth")
+	}
 
 	if err := e.store.MarkAllProxiesOffline(); err != nil {
 		return fmt.Errorf("重置代理在线状态失败: %w", err)

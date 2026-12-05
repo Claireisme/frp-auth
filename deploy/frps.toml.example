@@ -1,0 +1,23 @@
+# frps 配置示例（frp v0.72.0）。与 frp-auth.toml 中标注“一致”的项必须相同。
+bindPort = 7000
+vhostHTTPPort = 8080                 # 由 Caddy 在 443 前置；不开 vhostHTTPSPort
+subDomainHost = "home.example.com"
+detailedErrorsToClient = true        # 让家人在 frpc 日志里看到拒绝原因
+
+auth.method = "token"
+auth.token = "与 frp-auth.toml 的 global_token 相同"
+
+transport.tls.force = true
+transport.heartbeatTimeout = 90      # 必须显式设置：tcpMux 默认开启时该值默认 -1（关闭），被禁用的客户端将无法被踢下线
+allowPorts = [{ start = 10000, end = 19999 }]
+
+webServer.addr = "127.0.0.1"         # Dashboard 只监听回环，不对外暴露
+webServer.port = 7500
+webServer.user = "admin"
+webServer.password = "与 frp-auth.toml 的 dashboard.password 相同"
+
+[[httpPlugins]]
+name = "frp-auth"
+addr = "127.0.0.1:7200"
+path = "/handler"
+ops = ["Login", "NewProxy", "CloseProxy", "Ping", "NewWorkConn", "NewUserConn"]
