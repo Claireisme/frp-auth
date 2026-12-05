@@ -17,6 +17,16 @@ var DefaultAllowedTypes = []string{"tcp", "udp", "http"}
 // AllProxyTypes 是 frp v0.72.0 支持的全部代理类型。
 var AllProxyTypes = []string{"tcp", "udp", "http", "https", "tcpmux", "stcp", "sudp", "xtcp"}
 
+type Admin struct {
+	ID                 int64
+	Username           string
+	PasswordHash       string
+	MustChangePassword bool
+	PwdVersion         int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
 type User struct {
 	ID                  int64
 	Username            string
