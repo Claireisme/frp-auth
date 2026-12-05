@@ -48,13 +48,13 @@ password = "x"
 
 func TestLoadErrors(t *testing.T) {
 	cases := map[string]string{
-		"secret_key 为空":  ``,
-		"不是合法的 base64":    `[security]` + "\n" + `secret_key = "%%%"`,
-		"至少需要 32 字节":      `[security]` + "\n" + `secret_key = "YWJj"`,
-		"必须监听回环地址":        "[security]\nsecret_key = \"" + validKey + "\"\n[server]\nplugin_listen = \"0.0.0.0:7200\"",
-		"allow_ports":     "[security]\nsecret_key = \"" + validKey + "\"\n[frps]\nallow_ports = \"9-1\"",
-		"timezone 无效":     "timezone = \"Mars/Base\"\n[security]\nsecret_key = \"" + validKey + "\"",
-		"poll_interval":   "[security]\nsecret_key = \"" + validKey + "\"\n[stats]\npoll_interval = \"abc\"",
+		"secret_key 为空": ``,
+		"不是合法的 base64":  `[security]` + "\n" + `secret_key = "%%%"`,
+		"至少需要 32 字节":    `[security]` + "\n" + `secret_key = "YWJj"`,
+		"必须监听回环地址":      "[security]\nsecret_key = \"" + validKey + "\"\n[server]\nplugin_listen = \"0.0.0.0:7200\"",
+		"allow_ports":   "[security]\nsecret_key = \"" + validKey + "\"\n[frps]\nallow_ports = \"9-1\"",
+		"timezone 无效":   "timezone = \"Mars/Base\"\n[security]\nsecret_key = \"" + validKey + "\"",
+		"poll_interval": "[security]\nsecret_key = \"" + validKey + "\"\n[stats]\npoll_interval = \"abc\"",
 	}
 	for want, body := range cases {
 		_, err := Load(writeCfg(t, body))
