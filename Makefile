@@ -4,9 +4,14 @@ VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 
 LDFLAGS     := -s -w -X main.Version=$(VERSION)
 DOCKER_ARCH ?= $(shell docker info --format '{{.Architecture}}' 2>/dev/null | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 
-.PHONY: build test cover it release clean
+.PHONY: web build test cover it release clean
 
-build:
+# 前端：构建产物输出到 web/dist，由 go:embed 打进二进制
+web:
+	cd web && npm ci && npm run build
+	touch web/dist/.gitkeep
+
+build: web
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/frp-auth ./cmd/frp-auth
 
 test:
@@ -18,12 +23,12 @@ cover:
 	go tool cover -func=coverage.out | tail -1
 
 # 集成测试：真实 frps / frpc（版本写死，可用 FRP_VERSION 覆盖）
-it:
+it: web
 	mkdir -p test/integration/.work
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(DOCKER_ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o test/integration/.work/frp-auth ./cmd/frp-auth
 	cd test/integration && FRP_VERSION=$(FRP_VERSION) go test -tags integration -count=1 -v -timeout 10m .
 
-release:
+release: web
 	@for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o bin/frp-auth-linux-$$arch ./cmd/frp-auth || exit 1; \
 	done
@@ -31,3 +36,4 @@ release:
 
 clean:
 	rm -rf bin test/integration/.work coverage.out
+	find web/dist -mindepth 1 ! -name .gitkeep -delete
