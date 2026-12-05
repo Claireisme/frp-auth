@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -102,8 +103,36 @@ func TestEvaluateNewProxyConcurrent(t *testing.T) {
 func TestRunRefresher(t *testing.T) {
 	stop := make(chan struct{})
 	calls := make(chan struct{}, 10)
-	go RunRefresher(5*time.Millisecond, stop, func() error { calls <- struct{}{}; return nil })
+	// 兜底周期触发
+	go RunRefresher(5*time.Millisecond, time.Millisecond, stop, nil, func() error { calls <- struct{}{}; return nil })
 	<-calls
 	<-calls
 	close(stop)
+
+	// 外部修改触发：兜底周期很长，只靠 changed()
+	stop2 := make(chan struct{})
+	calls2 := make(chan struct{}, 10)
+	var mu sync.Mutex
+	flag := false
+	go RunRefresher(time.Hour, time.Millisecond, stop2, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		v := flag
+		flag = false
+		return v
+	}, func() error { calls2 <- struct{}{}; return errors.New("模拟失败") })
+	select {
+	case <-calls2:
+		t.Fatal("没有变化时不应刷新")
+	case <-time.After(20 * time.Millisecond):
+	}
+	mu.Lock()
+	flag = true
+	mu.Unlock()
+	select {
+	case <-calls2:
+	case <-time.After(time.Second):
+		t.Fatal("发现变化后应立即刷新")
+	}
+	close(stop2)
 }

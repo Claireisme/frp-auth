@@ -147,15 +147,21 @@ func (c *Cache) OnlineCount(username string) int {
 	return len(c.online[username])
 }
 
-// RunRefresher 每隔 interval 调用 reload，直到 stop 关闭。
-func RunRefresher(interval time.Duration, stop <-chan struct{}, reload func() error) {
-	t := time.NewTicker(interval)
+// RunRefresher 每 check 检查一次 changed()，发现外部修改时立即 reload；
+// 无论是否有变化，每隔 interval 也全量 reload 一次作为兜底。直到 stop 关闭。
+func RunRefresher(interval, check time.Duration, stop <-chan struct{}, changed func() bool, reload func() error) {
+	t := time.NewTicker(check)
 	defer t.Stop()
+	last := time.Now()
 	for {
 		select {
 		case <-stop:
 			return
-		case <-t.C:
+		case now := <-t.C:
+			if now.Sub(last) < interval && (changed == nil || !changed()) {
+				continue
+			}
+			last = now
 			if err := reload(); err != nil {
 				slog.Warn("刷新用户缓存失败，继续使用旧缓存", "err", err)
 			}

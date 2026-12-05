@@ -79,7 +79,18 @@ func cmdServe(path string) error {
 
 	h := plugin.NewHandler(c, async)
 	stop := make(chan struct{})
-	go cache.RunRefresher(e.cfg.CacheRefresh(), stop, func() error { return reloadCache(e.store, c) })
+	// 每秒检查 data_version，命令行等外部进程修改后 1 秒内生效；另按 refresh_interval 兜底全量刷新
+	lastVer, _ := e.store.DataVersion()
+	changed := func() bool {
+		v, err := e.store.DataVersion()
+		if err != nil || v == lastVer {
+			return false
+		}
+		lastVer = v
+		return true
+	}
+	check := min(time.Second, e.cfg.CacheRefresh())
+	go cache.RunRefresher(e.cfg.CacheRefresh(), check, stop, changed, func() error { return reloadCache(e.store, c) })
 	go func() {
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()

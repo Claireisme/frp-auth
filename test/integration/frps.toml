@@ -1,0 +1,25 @@
+# 集成测试用 frps 配置，与 deploy/frps.toml.example 保持一致的关键项
+bindPort = 7000
+vhostHTTPPort = 8080
+subDomainHost = "home.example.com"
+detailedErrorsToClient = true
+
+auth.method = "token"
+auth.token = "it-global-token"
+
+transport.tls.force = true
+transport.heartbeatTimeout = 90
+allowPorts = [{ start = 10000, end = 19999 }]
+
+webServer.addr = "127.0.0.1"
+webServer.port = 7500
+webServer.user = "admin"
+webServer.password = "it-dashboard"
+
+log.level = "info"
+
+[[httpPlugins]]
+name = "frp-auth"
+addr = "127.0.0.1:7200"
+path = "/handler"
+ops = ["Login", "NewProxy", "CloseProxy", "Ping", "NewWorkConn", "NewUserConn"]

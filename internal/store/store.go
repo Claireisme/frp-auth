@@ -54,6 +54,14 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// DataVersion 返回 SQLite 的 data_version：其他连接（如命令行进程）提交写入后该值会变化，
+// 本连接自身的写入不会改变它。用于低成本地发现外部修改。
+func (s *Store) DataVersion() (int64, error) {
+	var v int64
+	err := s.db.QueryRow(`PRAGMA data_version`).Scan(&v)
+	return v, err
+}
+
 // DB 暴露底层连接，供测试使用。
 func (s *Store) DB() *sql.DB { return s.db }
 

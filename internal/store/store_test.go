@@ -145,6 +145,31 @@ func TestProxiesAndAudit(t *testing.T) {
 	}
 }
 
+func TestDataVersionDetectsOtherProcess(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.db")
+	a, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	v1, _ := a.DataVersion()
+	// 自己写入不改变
+	a.CreateUser(newUser("self", 1, 2), nil)
+	if v, _ := a.DataVersion(); v != v1 {
+		t.Fatal("本连接写入不应改变 data_version")
+	}
+	// 另一个连接（模拟命令行进程）写入后改变
+	b.CreateUser(newUser("other", 3, 4), nil)
+	if v, _ := a.DataVersion(); v == v1 {
+		t.Fatal("其他连接写入后 data_version 应变化")
+	}
+}
+
 func TestReopenKeepsVersion(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.db")
 	s, err := Open(p)

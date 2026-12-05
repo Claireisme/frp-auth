@@ -1,0 +1,54 @@
+# 集成测试：真实 frps + frp-auth + 多个 frpc。由 `make it` 驱动，不要手动 up。
+name: frpauth-it
+
+x-frpc: &frpc
+  image: fatedier/frpc:${FRP_VERSION:-v0.72.0}
+  networks: [itnet]
+  volumes: ["./.work/cfg:/cfg:ro"]
+  profiles: [clients]
+
+services:
+  frps:
+    image: fatedier/frps:${FRP_VERSION:-v0.72.0}
+    command: ["-c", "/etc/frp/frps.toml"]
+    volumes: ["./frps.toml:/etc/frp/frps.toml:ro"]
+    environment: { TZ: Asia/Shanghai }
+    networks: { itnet: { aliases: [frps] } }
+
+  # 与 frps 共享网络命名空间，回环地址互通（与生产 network_mode: host 等价）
+  frp-auth:
+    build: { context: ./.work, dockerfile: ../Dockerfile.it }
+    image: frpauth-it:latest
+    network_mode: "service:frps"
+    depends_on: [frps]
+    command: ["serve"]
+    volumes: ["./.work/data:/data"]
+    environment:
+      TZ: Asia/Shanghai
+      FRP_AUTH_DATABASE_PATH: /data/frp-auth.db
+      FRP_AUTH_SECURITY_SECRET_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      FRP_AUTH_FRPS_PUBLIC_ADDR: frps
+      FRP_AUTH_FRPS_GLOBAL_TOKEN: it-global-token
+      FRP_AUTH_FRPS_SUBDOMAIN_HOST: home.example.com
+      FRP_AUTH_FRPS_DASHBOARD_PASSWORD: it-dashboard
+
+  # 被映射的本地服务
+  echo:
+    image: busybox:1.37
+    command: ["sh", "-c", "mkdir -p /www && echo hello-from-echo > /www/index.html && httpd -f -p 8000 -h /www"]
+    networks: [itnet]
+
+  # 模拟公网访问者
+  tester:
+    image: busybox:1.37
+    command: ["sleep", "3600"]
+    networks: [itnet]
+
+  frpc-mom: { <<: *frpc, command: ["-c", "/cfg/mom.toml"] }
+  frpc-dad: { <<: *frpc, command: ["-c", "/cfg/dad.toml"] }
+  frpc-old: { <<: *frpc, command: ["-c", "/cfg/old.toml"] }
+  frpc-off: { <<: *frpc, command: ["-c", "/cfg/off.toml"] }
+  frpc-kid: { <<: *frpc, command: ["-c", "/cfg/kid.toml"] }
+
+networks:
+  itnet: {}
