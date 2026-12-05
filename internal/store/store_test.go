@@ -1,0 +1,165 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"frp-auth/internal/model"
+)
+
+func openTest(t *testing.T) *Store {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "sub", "t.db")
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	st, _ := os.Stat(p)
+	if st.Mode().Perm() != 0o600 {
+		t.Errorf("数据库文件权限应为 600，实际 %v", st.Mode().Perm())
+	}
+	return s
+}
+
+func newUser(name string, min, max int) *model.User {
+	return &model.User{Username: name, TokenEnc: []byte{1}, TokenHash: "h-" + name, Status: model.StatusActive,
+		PortMin: min, PortMax: max, MaxProxies: 10, AllowedTypes: []string{"tcp", "http"}}
+}
+
+func TestUserLifecycle(t *testing.T) {
+	s := openTest(t)
+	exp := time.Now().Add(time.Hour).Truncate(time.Second)
+	u := newUser("mom", 10100, 10199)
+	u.ExpireAt = &exp
+	u.AllowedVisitorCIDRs = []string{"10.0.0.0/8"}
+	id, err := s.CreateUser(u, []model.Domain{{Kind: model.DomainSubdomain, Value: "mom-nas"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateUser(newUser("mom", 1, 2), nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("重复用户名应冲突: %v", err)
+	}
+	if _, err := s.CreateUser(newUser("dad", 1, 2), []model.Domain{{Kind: model.DomainSubdomain, Value: "mom-nas"}}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("重复域名应冲突: %v", err)
+	}
+	if _, err := s.GetUserByName("dad"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("冲突时事务应回滚")
+	}
+
+	got, err := s.GetUser(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Username != "mom" || got.ExpireAt == nil || !got.ExpireAt.Equal(exp) || len(got.AllowedTypes) != 2 || got.AllowedVisitorCIDRs[0] != "10.0.0.0/8" {
+		t.Fatalf("读取结果不符: %+v", got)
+	}
+	if err := s.SetUserStatus(id, model.StatusDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUserToken(id, []byte{2}, "h2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUserExpire(id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateLastLogin(id, "1.2.3.4", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetUserByName("mom")
+	if got.Status != model.StatusDisabled || got.TokenHash != "h2" || got.ExpireAt != nil || got.LastLoginIP != "1.2.3.4" {
+		t.Fatalf("更新未生效: %+v", got)
+	}
+	if err := s.SetUserStatus(999, model.StatusActive); !errors.Is(err, ErrNotFound) {
+		t.Fatal("不存在的用户应返回 ErrNotFound")
+	}
+	all, _ := s.ListUsers()
+	if len(all) != 1 {
+		t.Fatalf("用户数应为 1，实际 %d", len(all))
+	}
+
+	if _, err := s.AddDomain(model.Domain{UserID: id, Kind: model.DomainCustom, Value: "photos.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddDomain(model.Domain{UserID: id, Kind: model.DomainCustom, Value: "photos.example.com"}); !errors.Is(err, ErrConflict) {
+		t.Fatal("重复域名应冲突")
+	}
+	ds, _ := s.ListDomains(id)
+	if len(ds) != 2 {
+		t.Fatalf("域名数应为 2，实际 %d", len(ds))
+	}
+	if err := s.DeleteDomain(id, "photos.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	all2, _ := s.ListAllDomains()
+	if len(all2) != 1 {
+		t.Fatal("删除域名未生效")
+	}
+}
+
+func TestProxiesAndAudit(t *testing.T) {
+	s := openTest(t)
+	id, _ := s.CreateUser(newUser("mom", 10100, 10199), nil)
+	now := time.Now()
+	if err := s.UpsertProxyOnline(model.Proxy{UserID: id, Name: "mom.ssh", Type: "tcp", RemotePort: 10100}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertProxyOnline(model.Proxy{UserID: id, Name: "mom.web", Type: "http", Subdomain: "mom"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertProxyOnline(model.Proxy{UserID: id, Name: "mom.ssh", Type: "tcp", RemotePort: 10101}, now); err != nil {
+		t.Fatal(err)
+	}
+	ps, _ := s.ListProxies(id)
+	if len(ps) != 2 || ps[0].RemotePort != 10101 || !ps[0].Online {
+		t.Fatalf("upsert 结果不符: %+v", ps)
+	}
+	if err := s.SetProxyOffline("mom.ssh", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkAllProxiesOffline(); err != nil {
+		t.Fatal(err)
+	}
+	ps, _ = s.ListProxies(0)
+	for _, p := range ps {
+		if p.Online {
+			t.Fatal("应全部离线")
+		}
+	}
+	if ps[0].LastCloseAt == nil {
+		t.Fatal("应记录关闭时间")
+	}
+
+	if err := s.InsertAudit(model.AuditLog{Time: now, Actor: "plugin", UserID: &id, Action: "login_ok", IP: "1.1.1.1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertAudit(model.AuditLog{Time: now, Actor: "plugin", Action: "login_reject", Detail: `{"reason":"x"}`}); err != nil {
+		t.Fatal(err)
+	}
+	logs, _ := s.ListAudit(10)
+	if len(logs) != 2 || logs[0].Action != "login_reject" || logs[0].UserID != nil || *logs[1].UserID != id || logs[1].Detail != "{}" {
+		t.Fatalf("审计日志不符: %+v", logs)
+	}
+}
+
+func TestReopenKeepsVersion(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.db")
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(p)
+	if err != nil {
+		t.Fatalf("重复打开不应重新执行迁移: %v", err)
+	}
+	var v int
+	s.DB().QueryRow(`PRAGMA user_version`).Scan(&v)
+	if v != len(migrations) {
+		t.Fatalf("user_version = %d", v)
+	}
+	s.Close()
+}
