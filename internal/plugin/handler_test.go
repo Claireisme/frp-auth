@@ -12,6 +12,7 @@ import (
 	"frp-auth/internal/cache"
 	"frp-auth/internal/crypto"
 	"frp-auth/internal/model"
+	"frp-auth/internal/policy"
 )
 
 type fakeRecorder struct {
@@ -51,6 +52,13 @@ func (f *fakeRecorder) lastAudit() model.AuditLog {
 }
 
 const momToken = "mom-secret-token"
+
+// tokens 是测试用户的明文 token，ui 构造携带登录 metas 的 UserInfo（frps 在后续回调中都会附上）。
+var tokens = map[string]string{"mom": momToken, "dad": "dad-token", "old": "old-token", "kid": "kid-token"}
+
+func ui(user string) map[string]any {
+	return map[string]any{"user": user, "metas": map[string]string{"token": tokens[user]}, "run_id": "r1"}
+}
 
 func setup(t *testing.T) (*Handler, *fakeRecorder, *cache.Cache) {
 	t.Helper()
@@ -156,7 +164,7 @@ func TestLoginRateLimit(t *testing.T) {
 }
 
 func newProxy(user, name, typ string, extra map[string]any) map[string]any {
-	m := map[string]any{"user": map[string]any{"user": user, "metas": map[string]string{"token": "t"}, "run_id": "r1"},
+	m := map[string]any{"user": ui(user),
 		"proxy_name": name, "proxy_type": typ}
 	for k, v := range extra {
 		m[k] = v
@@ -248,25 +256,48 @@ func TestNewProxyUnchangeWithoutPatch(t *testing.T) {
 func TestPingAndWorkConn(t *testing.T) {
 	h, _, _ := setup(t)
 	for _, op := range []string{OpPing, OpNewWorkConn} {
-		_, resp := call(t, h, op, map[string]any{"user": map[string]any{"user": "mom"}, "timestamp": 1})
+		_, resp := call(t, h, op, map[string]any{"user": ui("mom"), "timestamp": 1})
 		if resp.Reject {
 			t.Fatalf("%s 正常用户应放行", op)
 		}
-		_, resp = call(t, h, op, map[string]any{"user": map[string]any{"user": "dad"}})
+		_, resp = call(t, h, op, map[string]any{"user": ui("dad")})
 		if resp.RejectReason != "account disabled" {
 			t.Fatalf("%s 禁用用户应拒绝: %+v", op, resp)
 		}
-		_, resp = call(t, h, op, map[string]any{"user": map[string]any{"user": "old"}})
+		_, resp = call(t, h, op, map[string]any{"user": ui("old")})
 		if resp.RejectReason != "account expired" {
 			t.Fatalf("%s 过期用户应拒绝: %+v", op, resp)
 		}
 	}
 }
 
+func TestTokenResetKicksOldSession(t *testing.T) {
+	h, _, c := setup(t)
+	// 模拟管理员重置 mom 的 token：缓存中的哈希变化，旧会话携带的仍是旧 token
+	c.Load([]*model.User{{ID: 1, Username: "mom", TokenHash: crypto.HashToken("new-token"), Status: "active",
+		PortMin: 10100, PortMax: 10199, MaxProxies: 10, AllowedTypes: []string{"tcp"}}}, nil)
+	old := ui("mom")
+	for _, op := range []string{OpPing, OpNewWorkConn} {
+		if _, resp := call(t, h, op, map[string]any{"user": old}); resp.RejectReason != policy.ReasonTokenReset {
+			t.Fatalf("%s 旧 token 应被拒: %+v", op, resp)
+		}
+	}
+	if _, resp := call(t, h, OpNewUserConn, map[string]any{"user": old, "proxy_name": "mom.ssh", "remote_addr": "1.2.3.4:1"}); resp.RejectReason != policy.ReasonTokenReset {
+		t.Fatalf("NewUserConn 旧 token 应被拒: %+v", resp)
+	}
+	if _, resp := call(t, h, OpNewProxy, newProxy("mom", "mom.ssh", "tcp", map[string]any{"remote_port": 10100})); resp.RejectReason != policy.ReasonTokenReset {
+		t.Fatalf("NewProxy 旧 token 应被拒: %+v", resp)
+	}
+	fresh := map[string]any{"user": "mom", "metas": map[string]string{"token": "new-token"}}
+	if _, resp := call(t, h, OpPing, map[string]any{"user": fresh}); resp.Reject {
+		t.Fatalf("新 token 应放行: %+v", resp)
+	}
+}
+
 func TestNewUserConn(t *testing.T) {
 	h, _, _ := setup(t)
 	uc := func(user, addr string) map[string]any {
-		return map[string]any{"user": map[string]any{"user": user}, "proxy_name": user + ".ssh", "proxy_type": "tcp", "remote_addr": addr}
+		return map[string]any{"user": ui(user), "proxy_name": user + ".ssh", "proxy_type": "tcp", "remote_addr": addr}
 	}
 	cases := []struct {
 		name, user, addr, want string
@@ -300,7 +331,7 @@ func TestTransportGuards(t *testing.T) {
 		t.Fatalf("非回环应 403，实际 %d", w.Code)
 	}
 	// IPv6 回环允许
-	req = httptest.NewRequest("POST", "/handler", strings.NewReader(`{"op":"Ping","content":{"user":{"user":"mom"}}}`))
+	req = httptest.NewRequest("POST", "/handler", strings.NewReader(`{"op":"Ping","content":{"user":{"user":"mom","metas":{"token":"`+momToken+`"}}}}`))
 	req.RemoteAddr = "[::1]:1234"
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
@@ -328,7 +359,7 @@ func TestTransportGuards(t *testing.T) {
 		t.Fatal("未知 op 应拒绝")
 	}
 	// op 只在 URL 中时也能识别
-	req = httptest.NewRequest("POST", "/handler?op=Ping", strings.NewReader(`{"content":{"user":{"user":"mom"}}}`))
+	req = httptest.NewRequest("POST", "/handler?op=Ping", strings.NewReader(`{"content":{"user":{"user":"mom","metas":{"token":"`+momToken+`"}}}}`))
 	req.RemoteAddr = "127.0.0.1:1"
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)

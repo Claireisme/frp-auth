@@ -86,6 +86,27 @@ func TestCheckLogin(t *testing.T) {
 	}
 }
 
+func TestCheckSession(t *testing.T) {
+	cases := []struct {
+		name    string
+		u       *UserState
+		tokenOK bool
+		want    string
+	}{
+		{"正常", baseUser(), true, ""},
+		{"token 已重置", baseUser(), false, ReasonTokenReset},
+		{"用户被删除", nil, false, ReasonUnknownAccount},
+		{"禁用优先于 token", with(func(u *UserState) { u.Status = "disabled" }), false, ReasonDisabled},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := reason(CheckSession(c.u, c.tokenOK, now)); got != c.want {
+				t.Fatalf("得到 %q，期望 %q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestFullProxyName(t *testing.T) {
 	cases := [][3]string{
 		{"mom", "mom.ssh", "mom.ssh"},

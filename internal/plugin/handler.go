@@ -169,12 +169,15 @@ func (h *Handler) newProxy(raw json.RawMessage) Response {
 		return rejectResp("bad new proxy content")
 	}
 	now := h.Now()
-	u := h.Cache.Get(v.User.User)
-	res, err := h.Cache.EvaluateNewProxy(policy.NewProxyInput{
-		User: u, ProxyName: v.ProxyName, ProxyType: v.ProxyType, RemotePort: v.RemotePort,
-		Subdomain: v.SubDomain, CustomDomains: v.CustomDomains, AllowUsers: v.AllowUsers,
-		Group: v.Group, Now: now,
-	})
+	u, err := h.checkSession(v.User)
+	var res *policy.NewProxyResult
+	if err == nil {
+		res, err = h.Cache.EvaluateNewProxy(policy.NewProxyInput{
+			User: u, ProxyName: v.ProxyName, ProxyType: v.ProxyType, RemotePort: v.RemotePort,
+			Subdomain: v.SubDomain, CustomDomains: v.CustomDomains, AllowUsers: v.AllowUsers,
+			Group: v.Group, Now: now,
+		})
+	}
 	if err != nil {
 		reason := reasonOf(err)
 		h.auditReject("proxy_reject", u, v.User.User, "", reason, map[string]any{
@@ -208,13 +211,24 @@ func (h *Handler) closeProxy(raw json.RawMessage) Response {
 	return unchangeResp() // CloseProxy 始终放行
 }
 
-// userStatus 处理 Ping / NewWorkConn：只检查账号状态。高频回调，不写审计。
+// checkSession 检查账号状态，并核对登录时的 token 是否仍有效（重置 token 后断开旧会话）。
+// token 哈希为 SHA-256，开销可忽略。
+func (h *Handler) checkSession(ui UserInfo) (*policy.UserState, error) {
+	u := h.Cache.Get(ui.User)
+	hash := ""
+	if u != nil {
+		hash = u.TokenHash
+	}
+	return u, policy.CheckSession(u, crypto.VerifyToken(ui.Metas["token"], hash), h.Now())
+}
+
+// userStatus 处理 Ping / NewWorkConn：检查账号状态与 token。高频回调，不写审计。
 func (h *Handler) userStatus(op string, raw json.RawMessage) Response {
 	var v UserOnlyView
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return rejectResp("bad content")
 	}
-	if err := policy.CheckStatus(h.Cache.Get(v.User.User), h.Now()); err != nil {
+	if _, err := h.checkSession(v.User); err != nil {
 		slog.Info("拒绝客户端", "op", op, "user", v.User.User, "reason", reasonOf(err))
 		return rejectResp(reasonOf(err))
 	}
@@ -227,7 +241,11 @@ func (h *Handler) newUserConn(raw json.RawMessage) Response {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return rejectResp("bad content")
 	}
-	if err := policy.CheckVisitor(h.Cache.Get(v.User.User), v.RemoteAddr, h.Now()); err != nil {
+	u, err := h.checkSession(v.User)
+	if err == nil {
+		err = policy.CheckVisitor(u, v.RemoteAddr, h.Now())
+	}
+	if err != nil {
 		slog.Debug("拒绝访问连接", "user", v.User.User, "proxy", v.ProxyName, "remote", v.RemoteAddr, "reason", reasonOf(err))
 		return rejectResp(reasonOf(err))
 	}

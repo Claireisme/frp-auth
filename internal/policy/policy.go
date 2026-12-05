@@ -28,6 +28,7 @@ const (
 	ReasonExpired        = "account expired"
 	ReasonOverQuota      = "monthly traffic quota exceeded"
 	ReasonUnknownAccount = "account not found"
+	ReasonTokenReset     = "token has been reset, please use the new config"
 )
 
 // UserState 是缓存中一个用户的只读快照。
@@ -75,6 +76,18 @@ func CheckLogin(user string, u *UserState, tokenOK bool, now time.Time) error {
 		return reject(ReasonInvalidCred)
 	}
 	return CheckStatus(u, now)
+}
+
+// CheckSession 用于登录之后的回调（Ping / NewWorkConn / NewUserConn）：frps 会附上登录时的 metas，
+// 其中的 token 与当前哈希不符说明管理员已重置 token，旧会话应被断开。tokenOK 由调用方常量时间比较得出。
+func CheckSession(u *UserState, tokenOK bool, now time.Time) error {
+	if err := CheckStatus(u, now); err != nil {
+		return err
+	}
+	if !tokenOK {
+		return reject(ReasonTokenReset)
+	}
+	return nil
 }
 
 // FullProxyName 返回 frps 内部的完整代理名 `用户名.代理名`。

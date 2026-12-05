@@ -28,3 +28,4 @@ SPEC 未写清处的取舍，原则：最简单、最安全。
 22. **到期日期**：命令行 `--expire 2027-01-01` 表示配置时区该日 0 点起失效。
 23. **配置文件权限**：启动时若配置文件对组或其他用户可读，打印 warn；以 root 运行同样打印 warn。不强制退出，避免在 Docker secret 等场景下误伤。
 24. **CLI 审计**：命令行操作的审计 actor 为 `cli`。
+25. **重置 token 断开旧会话**：frps 在 Ping、NewWorkConn、NewProxy、NewUserConn 的 `user.metas` 中都会附上登录时的 metas（含 token，见 frp `server/control.go` `loginUserInfo` 与 `proxy.Options.UserInfo`）。插件在这些回调中用常量时间比较核对 token 哈希（SHA-256，开销可忽略），不符即拒绝，原因 `token has been reset, please use the new config`。效果：重置后新访问连接立即被拒，客户端在下一次心跳被踢，与“禁用”的时效一致；不需要在内存中维护会话表，重启后依然有效。

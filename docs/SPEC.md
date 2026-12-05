@@ -300,6 +300,8 @@ frp-auth/
 
 只做用户状态检查，规则同 Ping。
 
+> v1.1 补充：Ping、NewWorkConn、NewProxy、NewUserConn 都会核对 `user.metas.token` 是否仍与当前 token 一致，重置 token 后旧会话按“禁用”同样的时效被断开（见 DECISIONS 第 25 条）。
+
 ### 5.7 NewUserConn（访问者连接）
 
 关键字段：`user.user`、`proxy_name`、`proxy_type`、`remote_addr`。
