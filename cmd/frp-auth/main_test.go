@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -126,14 +127,19 @@ func TestServe(t *testing.T) {
 	t.Setenv("FRP_AUTH_SERVER_ADMIN_LISTEN", adminAddr)
 	t.Setenv("FRP_AUTH_FRPS_DASHBOARD_URL", "http://127.0.0.1:1")
 	t.Setenv("FRP_AUTH_CACHE_REFRESH_INTERVAL", "50ms")
-	if _, err := runCLI(t, "user", "add", "mom"); err != nil {
+	addOut, err := runCLI(t, "user", "add", "mom")
+	if err != nil {
 		t.Fatal(err)
 	}
+	m := regexp.MustCompile(`token（只显示这一次）：\s*\n(\S+)`).FindStringSubmatch(addOut)
+	if m == nil {
+		t.Fatalf("未解析到 token: %s", addOut)
+	}
+	momToken := m[1]
 	done := make(chan error, 1)
 	go func() { done <- run([]string{"serve"}, &bytes.Buffer{}) }()
 
 	var resp *http.Response
-	var err error
 	for i := 0; i < 50; i++ {
 		resp, err = http.Get("http://" + addr + "/healthz")
 		if err == nil {
@@ -148,7 +154,7 @@ func TestServe(t *testing.T) {
 
 	ping := func(user string) string {
 		r, err := http.Post("http://"+addr+"/handler", "application/json",
-			strings.NewReader(`{"op":"Ping","content":{"user":{"user":"`+user+`"}}}`))
+			strings.NewReader(`{"op":"Ping","content":{"user":{"user":"`+user+`","metas":{"token":"`+momToken+`"}}}}`))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -13,6 +13,8 @@ services:
     command: ["-c", "/etc/frp/frps.toml"]
     volumes: ["./frps.toml:/etc/frp/frps.toml:ro"]
     environment: { TZ: Asia/Shanghai }
+    # frp-auth 共享 frps 的网络命名空间，管理面板端口挂在这里；只绑本机随机端口，供测试直接调用 API
+    ports: ["127.0.0.1::7300"]
     networks: { itnet: { aliases: [frps] } }
 
   # 与 frps 共享网络命名空间，回环地址互通（与生产 network_mode: host 等价）
@@ -31,6 +33,7 @@ services:
       FRP_AUTH_FRPS_GLOBAL_TOKEN: it-global-token
       FRP_AUTH_FRPS_SUBDOMAIN_HOST: home.example.com
       FRP_AUTH_FRPS_DASHBOARD_PASSWORD: it-dashboard
+      FRP_AUTH_SERVER_ADMIN_LISTEN: "0.0.0.0:7300"
 
   # 被映射的本地服务
   echo:
@@ -49,6 +52,7 @@ services:
   frpc-old: { <<: *frpc, command: ["-c", "/cfg/old.toml"] }
   frpc-off: { <<: *frpc, command: ["-c", "/cfg/off.toml"] }
   frpc-kid: { <<: *frpc, command: ["-c", "/cfg/kid.toml"] }
+  frpc-api: { <<: *frpc, command: ["-c", "/cfg/api.toml"] }
 
 networks:
   itnet: {}

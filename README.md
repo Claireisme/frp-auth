@@ -15,7 +15,7 @@
 | 里程碑 | 状态 |
 | --- | --- |
 | M1 插件核心（无界面） | ✅ 已完成 |
-| M2 管理后台 | 未开始 |
+| M2 管理后台 | ✅ 已完成 |
 | M3 统计与限制 | 未开始 |
 | M4 部署与文档 | 未开始 |
 
@@ -32,9 +32,18 @@
 - 命令行用户管理与 frpc.toml 生成（TOML 转义防注入，可通过 `frpc verify`）
 - 审计日志（不含 token）
 
-### M1 尚未包含（按计划在后续里程碑）
+### M2 已完成
 
-- 管理后台、Web 前端、管理员账号与首次设置码（M2）
+- 管理员账号：首次启动在日志中打印一次性**设置码**（24 小时有效），打开面板进入设置向导创建管理员；登录失败限流（每用户名+IP 每分钟 5 次）；改密码后其他会话立即失效（JWT 带 `pwd_version`）
+- `frp-auth admin reset-password [管理员名]`：命令行重置为临时密码，登录后强制修改
+- REST API（SPEC 第 6 节，流量与概览统计除外）：用户增删改查、启用/禁用、重置 token、域名、frpc.toml 下载、代理列表、审计日志、服务器信息与设置；端口段/域名冲突返回 409 并指出冲突用户
+- 安全：会话 Cookie `HttpOnly` + `SameSite=Strict`（HTTPS 下 `Secure`）、写操作校验 `Origin`、CSP / `X-Frame-Options` 等安全响应头
+- Web 前端（Vue 3 + Element Plus，`go:embed` 打进二进制）：设置向导、登录、概览、用户列表 / 新建 / 编辑 / 详情（基本信息、域名、代理、客户端配置）、代理、审计日志、设置；支持深色模式与手机布局
+- **重置 token 会断开旧会话**：插件在 Ping / NewWorkConn / NewProxy / NewUserConn 中核对登录时的 token，重置后新访问连接立即被拒，旧客户端在下一次心跳（约 30 秒）被踢下线
+- 启动时与概览页检查 frps 版本，不在已测试列表中时告警
+
+### 尚未包含（按计划在后续里程碑）
+
 - 流量统计、月配额实际生效、Dashboard 在线状态校准（M3；配额检查逻辑已就位，目前 over_quota 恒为 false）
 - http 代理的禁用 / IP 白名单即时生效：frps 对 http 不触发 NewUserConn，需 M3 的 Caddy `forward_auth`。M1 中禁用用户后，其 http 服务在客户端被踢下线（约 30 秒）后才不可访问
 - 安装脚本、Docker 部署文件、备份（M4）
@@ -47,7 +56,7 @@
 
 ## 本地运行
 
-需要 Go 1.22+。
+需要 Go 1.22+ 与 Node.js 20+（构建前端）。`make build` 会先执行 `make web`（`npm ci && npm run build`），再把前端打包进二进制。
 
 ```bash
 make build
@@ -61,6 +70,14 @@ cp deploy/frp-auth.toml.example frp-auth.toml && chmod 600 frp-auth.toml
 
 ```bash
 ./bin/frp-auth serve
+```
+
+首次启动时日志中会打印一次性设置码。打开管理面板（默认 `http://127.0.0.1:7300`，生产环境由 Caddy 反向代理并提供 HTTPS），输入设置码并设置管理员密码即可开始创建用户。
+
+忘记管理员密码时，在服务器上执行：
+
+```bash
+./bin/frp-auth admin reset-password
 ```
 
 ### 命令行管理用户
@@ -77,6 +94,14 @@ cp deploy/frp-auth.toml.example frp-auth.toml && chmod 600 frp-auth.toml
 
 其他命令：`user list`、`user enable|disable <用户名>`、`user reset-token <用户名>`、`user expire <用户名> <YYYY-MM-DD|never>`、`user domain add|rm ...`、`proxy list [用户名]`。完整用法见 `./bin/frp-auth help`。
 
+### 前端开发
+
+```bash
+cd web && npm ci && npm run dev
+```
+
+开发服务器把 `/api` 代理到 `127.0.0.1:7300`，需同时运行 `frp-auth serve`。
+
 ## 测试
 
 单元测试（含竞态检测）：
@@ -91,7 +116,7 @@ make test
 make cover
 ```
 
-集成测试：用 docker compose 启动真实 frps + frp-auth + 5 个 frpc，逐条验证 M1 验收项。需要 Docker；可用 `FRP_VERSION=v0.xx.x` 指定其他 frp 版本：
+集成测试：用 docker compose 启动真实 frps + frp-auth + 多个 frpc，逐条验证 M1 与 M2 验收项（M2 部分通过管理 API 创建用户、下载配置、启动 frpc、重置 token 等）。需要 Docker；可用 `FRP_VERSION=v0.xx.x` 指定其他 frp 版本：
 
 ```bash
 make it
@@ -115,8 +140,12 @@ internal/policy/     全部校验规则（纯函数，表驱动测试）
 internal/cache/      用户状态与在线代理缓存
 internal/ratelimit/  失败次数限流
 internal/plugin/     frps 插件接口 /handler
-internal/usersvc/    用户管理业务层（命令行与 M2 API 共用）
+internal/usersvc/    用户管理业务层（命令行与管理 API 共用）
 internal/frpcgen/    frpc.toml 渲染
+internal/auth/       管理员设置码、登录、JWT 会话
+internal/api/        管理后台 REST API 与静态文件
+internal/frpsapi/    frps Dashboard API 客户端（版本检查）
+web/                 前端（Vue 3 + Vite），构建产物 web/dist 由 go:embed 内嵌
 deploy/              配置示例
 test/integration/    docker compose 集成测试
 ```

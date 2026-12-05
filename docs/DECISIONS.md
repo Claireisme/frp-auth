@@ -29,3 +29,12 @@ SPEC 未写清处的取舍，原则：最简单、最安全。
 23. **配置文件权限**：启动时若配置文件对组或其他用户可读，打印 warn；以 root 运行同样打印 warn。不强制退出，避免在 Docker secret 等场景下误伤。
 24. **CLI 审计**：命令行操作的审计 actor 为 `cli`。
 25. **重置 token 断开旧会话**：frps 在 Ping、NewWorkConn、NewProxy、NewUserConn 的 `user.metas` 中都会附上登录时的 metas（含 token，见 frp `server/control.go` `loginUserInfo` 与 `proxy.Options.UserInfo`）。插件在这些回调中用常量时间比较核对 token 哈希（SHA-256，开销可忽略），不符即拒绝，原因 `token has been reset, please use the new config`。效果：重置后新访问连接立即被拒，客户端在下一次心跳被踢，与“禁用”的时效一致；不需要在内存中维护会话表，重启后依然有效。
+
+## M2 管理后台
+
+26. **创建用户时可同时登记域名**：`POST /api/users` 额外接受 `subdomains`、`custom_domains`（SPEC 第 6 节未列出），在同一事务中写入，避免“先建用户再加域名”时出现一半成功的状态。修改用户不接受这两个字段，域名通过 `/api/users/:id/domains` 单独增删。
+27. **概览页（M2 为简版）**：显示用户数、在线代理、本月流量合计、frps 版本与是否已测试。流量趋势图、Top 用户在 M3 由专门的统计接口提供；M2 的用户统计只读取第一页（100 个）用户，家庭场景足够。
+28. **前端组件库全量引入**：Element Plus 全量注册，打包后约 360 KB（gzip）。面板只有管理员使用，换取实现简单；页面按路由懒加载。
+29. **前端不保存任何凭证**：会话只存在 HttpOnly Cookie 中，前端不读写 token；用户的 frpc 配置（含 token）只在打开“客户端配置”页时按需请求，响应带 `Cache-Control: no-store`。
+30. **冲突提示**：端口段、域名冲突统一返回 409，消息中指出冲突的用户名，前端直接显示后端消息，不做二次翻译。
+31. **集成测试访问管理 API**：测试环境把 `admin_listen` 设为 `0.0.0.0:7300`，并只发布到宿主机 `127.0.0.1` 的随机端口；生产默认仍为回环地址（非回环时启动打印 warn）。
