@@ -5,3 +5,6 @@
 /test/integration/.work/
 .env
 coverage.out
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep

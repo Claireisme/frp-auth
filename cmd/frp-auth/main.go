@@ -19,7 +19,8 @@ const usage = `frp-auth —— frps 多用户插件
   frp-auth [-c 配置文件] <命令> [参数]
 
 命令：
-  serve                               启动服务（插件接口）
+  serve                               启动服务（插件接口 + 管理面板）
+  admin reset-password [管理员名]      重置管理员密码（打印随机密码，登录后须修改）
   user add <用户名> [选项]             创建用户，打印一次性 token
   user list                           列出用户
   user enable|disable <用户名>         启用 / 禁用
@@ -68,6 +69,8 @@ func run(args []string, out io.Writer) error {
 		return cmdServe(path)
 	case "user":
 		return cmdUser(path, rest[1:], out)
+	case "admin":
+		return cmdAdmin(path, rest[1:], out)
 	case "proxy":
 		return cmdProxy(path, rest[1:], out)
 	default:

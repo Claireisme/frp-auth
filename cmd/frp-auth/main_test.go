@@ -120,6 +120,11 @@ func TestServe(t *testing.T) {
 	addr := l.Addr().String()
 	l.Close()
 	t.Setenv("FRP_AUTH_SERVER_PLUGIN_LISTEN", addr)
+	l2, _ := net.Listen("tcp", "127.0.0.1:0")
+	adminAddr := l2.Addr().String()
+	l2.Close()
+	t.Setenv("FRP_AUTH_SERVER_ADMIN_LISTEN", adminAddr)
+	t.Setenv("FRP_AUTH_FRPS_DASHBOARD_URL", "http://127.0.0.1:1")
 	t.Setenv("FRP_AUTH_CACHE_REFRESH_INTERVAL", "50ms")
 	if _, err := runCLI(t, "user", "add", "mom"); err != nil {
 		t.Fatal(err)
@@ -155,6 +160,17 @@ func TestServe(t *testing.T) {
 	if strings.Contains(ping("mom"), `"reject":true`) {
 		t.Fatal("mom 应放行")
 	}
+	// 管理面板同时启动，且尚未设置管理员
+	ar, err := http.Get("http://" + adminAddr + "/api/setup/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ab bytes.Buffer
+	ab.ReadFrom(ar.Body)
+	ar.Body.Close()
+	if !strings.Contains(ab.String(), `"needs_setup":true`) {
+		t.Fatalf("管理面板应可访问且需要设置: %s", ab.String())
+	}
 	// 命令行禁用后，缓存刷新周期内生效
 	if _, err := runCLI(t, "user", "disable", "mom"); err != nil {
 		t.Fatal(err)
@@ -172,6 +188,32 @@ func TestServe(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve 未退出")
+	}
+}
+
+func TestAdminResetPassword(t *testing.T) {
+	setEnv(t)
+	if _, err := runCLI(t, "admin", "reset-password"); err == nil || !strings.Contains(err.Error(), "设置码") {
+		t.Fatalf("无管理员时应提示用设置码: %v", err)
+	}
+	e, err := openEnv("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store.CreateFirstAdmin("root", "x")
+	e.store.Close()
+	out, err := runCLI(t, "admin", "reset-password")
+	if err != nil || !strings.Contains(out, "新密码") {
+		t.Fatalf("重置失败: %v %s", err, out)
+	}
+	if _, err := runCLI(t, "admin", "reset-password", "root"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCLI(t, "admin", "reset-password", "ghost"); err == nil {
+		t.Fatal("不存在的管理员应报错")
+	}
+	if _, err := runCLI(t, "admin"); err == nil {
+		t.Fatal("缺少子命令应报错")
 	}
 }
 

@@ -11,12 +11,16 @@ import (
 	"syscall"
 	"time"
 
+	"frp-auth/internal/api"
+	"frp-auth/internal/auth"
 	"frp-auth/internal/cache"
 	"frp-auth/internal/config"
 	"frp-auth/internal/crypto"
+	"frp-auth/internal/frpsapi"
 	"frp-auth/internal/plugin"
 	"frp-auth/internal/store"
 	"frp-auth/internal/usersvc"
+	"frp-auth/web"
 )
 
 // env 打开配置、数据库并派生密钥，供各命令复用。
@@ -86,6 +90,7 @@ func cmdServe(path string) error {
 	defer async.Close()
 
 	h := plugin.NewHandler(c, async)
+	am := auth.NewManager(e.store, e.keys.JWT)
 	stop := make(chan struct{})
 	// 每秒检查 data_version，命令行等外部进程修改后 1 秒内生效；另按 refresh_interval 兜底全量刷新
 	lastVer, _ := e.store.DataVersion()
@@ -108,36 +113,100 @@ func cmdServe(path string) error {
 				return
 			case <-t.C:
 				h.CleanupLimiters()
+				am.CleanupLimiters()
 			}
 		}
 	}()
 
-	srv := &http.Server{
-		Addr:              e.cfg.Server.PluginListen,
-		Handler:           h.Mux(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
+	// 首次启动：生成一次性设置码，只打印这一次
+	code, err := am.EnsureSetupCode()
+	if err != nil {
+		return fmt.Errorf("检查管理员失败: %w", err)
 	}
-	errCh := make(chan error, 1)
-	go func() {
-		slog.Info("插件接口已启动", "listen", srv.Addr, "version", Version)
-		errCh <- srv.ListenAndServe()
-	}()
+	if code != "" {
+		slog.Warn("尚未设置管理员。请打开管理面板，输入以下一次性设置码完成初始设置（24 小时内有效，重启后会重新生成）", "setup_code", code)
+	}
+
+	// 管理后台修改用户后立即刷新缓存（同一连接的写入不会改变 data_version，必须主动刷新）
+	svc := e.userService("admin")
+	svc.OnChange = func() {
+		if err := reloadCache(e.store, c); err != nil {
+			slog.Error("刷新用户缓存失败", "err", err)
+		}
+	}
+	adminSrv := &api.Server{
+		Cfg: e.cfg, Store: e.store, Auth: am, Users: svc, Cache: c,
+		Frps: frpsapi.New(e.cfg.Frps.Dashboard), Static: web.Dist(), Version: Version,
+	}
+	if adminSrv.Static == nil {
+		slog.Warn("二进制中没有内嵌前端，管理面板不可用：请先 make web 再编译")
+	}
+	if err := config.RequireLoopback(e.cfg.Server.AdminListen); err != nil {
+		slog.Warn("管理面板未监听回环地址，请确认只通过 HTTPS 反向代理对外提供", "listen", e.cfg.Server.AdminListen)
+	}
+	go checkFrpsVersion(adminSrv.Frps)
+
+	servers := []*http.Server{
+		newHTTPServer(e.cfg.Server.PluginListen, h.Mux()),
+		newHTTPServer(e.cfg.Server.AdminListen, adminSrv.Handler()),
+	}
+	errCh := make(chan error, len(servers))
+	for i, srv := range servers {
+		name := []string{"插件接口", "管理面板"}[i]
+		go func(srv *http.Server) {
+			slog.Info(name+"已启动", "listen", srv.Addr, "version", Version)
+			errCh <- srv.ListenAndServe()
+		}(srv)
+	}
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	var runErr error
 	select {
 	case s := <-sig:
 		slog.Info("收到退出信号", "signal", s.String())
 	case err := <-errCh:
 		if !errors.Is(err, http.ErrServerClosed) {
-			close(stop)
-			return err
+			runErr = err
 		}
 	}
 	close(stop)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return srv.Shutdown(ctx)
+	for _, srv := range servers {
+		_ = srv.Shutdown(ctx)
+	}
+	return runErr
+}
+
+func newHTTPServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
+// checkFrpsVersion 启动后检查 frps 版本是否在已测试列表中，不在时告警（不阻止运行）。
+func checkFrpsVersion(c *frpsapi.Client) {
+	for i := 0; i < 10; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		info, err := c.ServerInfo(ctx)
+		cancel()
+		if err == nil {
+			if frpsapi.IsTested(info.Version) {
+				slog.Info("frps 版本已验证", "version", info.Version)
+			} else {
+				slog.Warn("frps 版本不在已测试列表中，插件字段可能不兼容，请运行集成测试确认", "version", info.Version, "tested", frpsapi.TestedVersions)
+			}
+			return
+		}
+		if i == 0 {
+			slog.Warn("暂时无法读取 frps 版本，稍后重试", "err", err)
+		}
+		time.Sleep(6 * time.Second)
+	}
 }
