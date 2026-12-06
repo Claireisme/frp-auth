@@ -93,7 +93,7 @@ _t0=$(date +%s)
 install --ports 20000-20999 $PORT_FLAGS >"$WORK/install.log" 2>&1 ||
 	{ cat "$WORK/install.log"; fail "install.sh 失败"; }
 ok "安装完成，用时 $(($(date +%s) - _t0)) 秒"
-[ "$(stat -f %Lp "$WORK/opt/.env" 2>/dev/null || stat -c %a "$WORK/opt/.env")" = 600 ] && ok ".env 权限 600" || fail ".env 权限不是 600"
+[ "$(stat -c %a "$WORK/opt/.env" 2>/dev/null || stat -f %Lp "$WORK/opt/.env")" = 600 ] && ok ".env 权限 600" || fail ".env 权限不是 600"
 grep -q '一次性设置码：[A-Za-z0-9]\{6,\}' "$WORK/install.log" && ok "安装结束时显示了设置码" || fail "安装输出中没有设置码"
 if grep -E "$(sed -n 's/^FRP_AUTH_SECRET_KEY=//p;s/^FRP_GLOBAL_TOKEN=//p' "$WORK/opt/.env" | tr '\n' '|' | sed 's/[+/]/./g;s/|$//')" "$WORK/install.log" >/dev/null; then
 	fail "安装输出中出现了密钥"
@@ -128,7 +128,7 @@ grep -q "frps 状态正常" "$WORK/status.log" && ok "status 显示 frps 正常"
 step "4. 备份与恢复"
 BK="$(frpauth backup | sed -n 's/.*备份完成：//p')"
 [ -f "$BK" ] || fail "没有生成备份文件"
-[ "$(stat -f %Lp "$BK" 2>/dev/null || stat -c %a "$BK")" = 600 ] && ok "备份文件 $(basename "$BK")，权限 600" || fail "备份文件权限不是 600"
+[ "$(stat -c %a "$BK" 2>/dev/null || stat -f %Lp "$BK")" = 600 ] && ok "备份文件 $(basename "$BK")，权限 600" || fail "备份文件权限不是 600"
 tar -tzf "$BK" | grep -q '\.env' && tar -tzf "$BK" | grep -q 'frp-auth.db' && ok "备份包含数据库与 .env" || fail "备份内容不全"
 probe adduser bob bob >/dev/null 2>&1 || fail "创建 bob 失败"
 users_has bob || fail "创建 bob 失败"
