@@ -81,3 +81,5 @@ SPEC 未写清处的取舍，原则：最简单、最安全。
 53. **frp 新版本检测**：每周一运行，发现新版本后用 `scripts/bump-frp.sh` 改掉全部写死的版本号（含已测试版本列表），跑单元、集成、部署三类测试。**测试失败也开 PR**，标题注明，便于看到哪里需要适配；已有同名分支时跳过，不重复开 PR。用 `GITHUB_TOKEN` 开的 PR 不会再次触发 CI，测试结果写在 PR 正文中。
 54. **frps 不单独设健康检查**：官方 frps 镜像没有可用的健康检查命令；frps 是否正常由 frp-auth 读 Dashboard 判断（`healthcheck --frps`），`frpauth status` 与升级等待都用它。
 55. **未做的可选功能**：SPEC M4 中的家人只读门户（用户名 + token 登录查看自己的配置与流量）本次未实现。
+56. **服务端口可配置**：除 80 / 443 外，frps 的 bindPort、vhostHTTPPort、Dashboard 端口与 frp-auth 的插件、面板端口都放进 `.env`（`FRP_BIND_PORT` 等），frps.toml、Caddyfile、docker-compose、防火墙规则统一读取；`install.sh` 用 `--bind-port` 等参数指定，并检查端口不重复、不落在家人端口范围内、未被占用。docker-compose 中给这些变量写了默认值，旧版安装的 `.env` 不含它们时行为不变。80 / 443 不开放修改：按需证书的 HTTP / TLS-ALPN 验证只能走这两个端口。
+57. **防火墙单元的变量转义**：systemd 会先展开 `ExecStart` 中的 `$变量`，原先 `sh -c '… $p …'` 里的 `$p` 被展开为空，规则实际没有生效。改为 `$$p`（systemd 转义为 `$` 交给 sh），挡住的端口从 `Environment=BLOCK_PORTS=` 读取，由 install.sh 按实际端口改写。

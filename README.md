@@ -86,11 +86,28 @@ curl -fsSL https://github.com/<仓库>/releases/latest/download/install.sh | sh
 
 脚本会：检查系统与端口占用 → 没有 Docker 时询问后自动安装 → 检查 DNS（缺哪条提示哪条）→ 随机生成全局 token、加密密钥、Dashboard 密码 → 写入 `/opt/frp-auth/.env`（权限 600）→ 配置防火墙（ufw / firewalld 询问后自动放行；都没有时安装一个只挡 8080 / 7500 的 iptables 服务）→ 启动三个容器并等待健康检查 → 显示面板地址与一次性设置码。
 
-安装结束后，在**云服务商的安全组**中放行：TCP 7000、80、443，TCP + UDP 端口范围（默认 10000-19999）。**不要放行 8080、7200、7300、7500。**
+安装结束后，在**云服务商的安全组**中放行：TCP 7000、80、443，TCP + UDP 端口范围（默认 10000-19999）。**不要放行 8080、7200、7300、7500。**（端口改过时以安装结束时的提示为准，见下文「更改端口」。）
 
 **第 3 步：打开 `https://panel.example.com`**，输入设置码、设置管理员密码，然后给每位家人创建用户，在「客户端配置」里生成一次性安装链接发给他们。
 
 > 设置码找不到了：`frpauth setup-code`。全部参数（非交互安装、自定义子域名等）：`sh install.sh --help`。
+
+### 更改端口
+
+除 80 / 443（Caddy 申请证书需要）外，所有端口都可以改。安装时用参数指定：
+
+| 参数 | 默认 | 用途 | 公网 |
+| --- | --- | --- | --- |
+| `--ports` | 10000-19999 | 分给家人的 tcp / udp 端口范围 | 开放 |
+| `--bind-port` | 7000 | frpc 连接 frps | 开放 |
+| `--vhost-port` | 8080 | frps 网页转发，只给 Caddy 用 | **必须挡住** |
+| `--dashboard-port` | 7500 | frps Dashboard | 只监听本机 |
+| `--plugin-port` | 7200 | frp-auth 插件接口 | 只监听本机 |
+| `--admin-port` | 7300 | frp-auth 管理面板，由 Caddy 转发 | 只监听本机 |
+
+例如 7000 被运营商屏蔽、8080 已被其他程序占用时：`sh install.sh --bind-port 7443 --vhost-port 18080`。脚本会检查端口不重复、不落在家人端口范围内、当前没有被占用，并按实际端口配置防火墙和提示安全组。
+
+安装后要改：编辑 `/opt/frp-auth/.env` 中的 `FRP_BIND_PORT`、`FRP_VHOST_PORT`、`FRP_DASHBOARD_PORT`、`FRP_AUTH_PLUGIN_PORT`、`FRP_AUTH_ADMIN_PORT`，执行 `frpauth restart`，并同步修改防火墙与安全组。**改了 `FRP_BIND_PORT` 后，家人需要重新下载配置**（配置里的 `serverPort` 会随之变化）。旧版安装的 `.env` 中没有这些变量时，使用上表的默认值。
 
 ## 日常管理：frpauth
 

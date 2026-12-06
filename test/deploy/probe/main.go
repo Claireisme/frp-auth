@@ -111,9 +111,14 @@ func main() {
 		if code != 200 {
 			fail("下载配置失败 %d", code)
 		}
+		// 两个代理都指向本机管理面板（PROBE_LOCAL_PORT，默认 7300）
+		local := os.Getenv("PROBE_LOCAL_PORT")
+		if local == "" {
+			local = "7300"
+		}
 		fmt.Print(cfg)
-		fmt.Printf("\n[[proxies]]\nname = \"tcp\"\ntype = \"tcp\"\nlocalIP = \"127.0.0.1\"\nlocalPort = 7300\nremotePort = %d\n", r.User.PortMin)
-		fmt.Printf("\n[[proxies]]\nname = \"web\"\ntype = \"http\"\nlocalIP = \"127.0.0.1\"\nlocalPort = 7300\nsubdomain = %q\n", os.Args[3])
+		fmt.Printf("\n[[proxies]]\nname = \"tcp\"\ntype = \"tcp\"\nlocalIP = \"127.0.0.1\"\nlocalPort = %s\nremotePort = %d\n", local, r.User.PortMin)
+		fmt.Printf("\n[[proxies]]\nname = \"web\"\ntype = \"http\"\nlocalIP = \"127.0.0.1\"\nlocalPort = %s\nsubdomain = %q\n", local, os.Args[3])
 		fmt.Fprintf(os.Stderr, "port=%d\n", r.User.PortMin)
 	case "users":
 		login(c)

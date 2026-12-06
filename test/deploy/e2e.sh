@@ -1,7 +1,7 @@
 #!/bin/sh
 # 部署端到端测试（make e2e）：用 install.sh 真实安装整套服务，再逐项验证 M4 验收项：
 #   安装上线、家人 tcp / https 访问、frpauth status / backup / restore / upgrade（含失败自动回退）/
-#   reset-password / uninstall。
+#   reset-password / uninstall。全部服务端口都用非默认值，验证端口可配置。
 #
 # 与生产唯一的差别：本机的 host 网络可能有端口被占用，所以三个服务改为共享一个专用容器的网络命名空间
 # （docker-compose.override.yml），等价于一台独立的“服务器”；证书用 Caddy 自签（--tls-internal）。
@@ -15,6 +15,10 @@ ARCH="$(docker version --format '{{.Server.Arch}}')"
 export ASSUME_YES=1 FRPAUTH_HEALTH_TIMEOUT=60 FRPAUTH_DIR="$WORK/opt"
 PROBE_PASSWORD="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)"
 export PROBE_PASSWORD
+# 非默认端口（默认 7000 / 8080 / 7500 / 7200 / 7300，家人端口 10000-19999）
+BIND_PORT=7001 VHOST_PORT=8081 DASHBOARD_PORT=7501 PLUGIN_PORT=7201 ADMIN_PORT=7301
+export PROBE_LOCAL_PORT="$ADMIN_PORT"
+PORT_FLAGS="--bind-port $BIND_PORT --vhost-port $VHOST_PORT --dashboard-port $DASHBOARD_PORT --plugin-port $PLUGIN_PORT --admin-port $ADMIN_PORT"
 
 step() { printf '\n\033[1;34m### %s\033[0m\n' "$*"; }
 ok() { printf '\033[1;32m  ✓ %s\033[0m\n' "$*"; }
@@ -74,11 +78,19 @@ services:
 EOF
 ok "镜像 frp-auth:e2e（$ARCH）、frp-auth:e2e-broken（启动即退出）、frp-auth:e2e-next"
 
-step "1. install.sh 安装"
-_t0=$(date +%s)
-FRPAUTH_SKIP_OS_CHECK=1 sh "$ROOT/install.sh" --yes --domain e2e.test --email ops@e2e.test --ports 10000-10999 \
+step "1. install.sh 安装（非默认端口）"
+# shellcheck disable=SC2086
+install() { FRPAUTH_SKIP_OS_CHECK=1 sh "$ROOT/install.sh" --yes --domain e2e.test --email ops@e2e.test \
 	--timezone Asia/Shanghai --dir "$WORK/opt" --bin-dir "$WORK/bin" --image frp-auth:e2e --frps-version "$FRPS_VERSION" \
-	--source "$WORK/src" --skip-dns-check --skip-firewall --tls-internal >"$WORK/install.log" 2>&1 ||
+	--source "$WORK/src" --skip-dns-check --skip-firewall --tls-internal "$@"; }
+install --ports 20000-20999 --bind-port 7001 --vhost-port 7001 >"$WORK/bad.log" 2>&1 && fail "重复端口应被拒绝"
+grep -q "被重复使用" "$WORK/bad.log" && ok "重复端口被拒绝" || { cat "$WORK/bad.log"; fail "重复端口提示不符"; }
+install --ports 7000-7999 --admin-port 7301 >"$WORK/bad.log" 2>&1 && fail "端口范围包含服务端口应被拒绝"
+grep -q "不能包含服务端口" "$WORK/bad.log" && ok "端口范围与服务端口冲突被拒绝" || { cat "$WORK/bad.log"; fail "冲突提示不符"; }
+[ ! -e "$WORK/opt/.env" ] || fail "参数错误时不应写入任何文件"
+_t0=$(date +%s)
+# shellcheck disable=SC2086
+install --ports 20000-20999 $PORT_FLAGS >"$WORK/install.log" 2>&1 ||
 	{ cat "$WORK/install.log"; fail "install.sh 失败"; }
 ok "安装完成，用时 $(($(date +%s) - _t0)) 秒"
 [ "$(stat -f %Lp "$WORK/opt/.env" 2>/dev/null || stat -c %a "$WORK/opt/.env")" = 600 ] && ok ".env 权限 600" || fail ".env 权限不是 600"
@@ -93,12 +105,23 @@ probe setup "$(frpauth setup-code)" || fail "初始设置失败"
 ok "设置码完成初始设置"
 probe adduser alice web >"$WORK/cfg/frpc.toml" 2>"$WORK/alice.port"
 PORT="$(sed -n 's/^port=//p' "$WORK/alice.port")"
+grep -qx "serverPort = $BIND_PORT" "$WORK/cfg/frpc.toml" && ok "家人配置中的 serverPort 为 $BIND_PORT" || fail "serverPort 不是 $BIND_PORT"
+[ "$PORT" -ge 20000 ] && [ "$PORT" -le 20999 ] && ok "分配的端口 $PORT 在 20000-20999 内" || fail "分配的端口 $PORT 不在范围内"
 sed -i.bak 's/^serverAddr = .*/serverAddr = "127.0.0.1"/' "$WORK/cfg/frpc.toml"
 start_frpc
 wait_ok "tcp 代理可访问（127.0.0.1:$PORT）" probe get "http://127.0.0.1:$PORT/healthz"
 wait_ok "https 子域名经 Caddy 访问（web.home.e2e.test）" probe get https://web.home.e2e.test/healthz
 
-step "3. frpauth status"
+step "3. 端口与 frpauth status"
+LISTEN="$(docker run --rm --network "container:$HOSTC" busybox:1.37 netstat -ltn)"
+for p in $BIND_PORT $VHOST_PORT $DASHBOARD_PORT $PLUGIN_PORT $ADMIN_PORT 80 443; do
+	echo "$LISTEN" | grep -q ":$p " || { echo "$LISTEN"; fail "端口 $p 没有监听"; }
+done
+ok "服务监听在 $BIND_PORT / $VHOST_PORT / $DASHBOARD_PORT / $PLUGIN_PORT / $ADMIN_PORT / 80 / 443"
+for p in 7000 8080 7500 7200 7300; do
+	echo "$LISTEN" | grep -q ":$p " && fail "默认端口 $p 仍在监听"
+done
+ok "默认端口 7000 / 8080 / 7500 / 7200 / 7300 均未使用"
 frpauth status >"$WORK/status.log" 2>&1 || { cat "$WORK/status.log"; fail "status 失败"; }
 grep -q "frps 状态正常" "$WORK/status.log" && ok "status 显示 frps 正常" || { cat "$WORK/status.log"; fail "status 输出不符"; }
 

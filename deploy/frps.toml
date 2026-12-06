@@ -1,7 +1,8 @@
 # frps 配置（由 install.sh 部署，frp v0.72.0）。所有站点相关的值和密钥都来自 .env 中的环境变量，
 # 这里用 frp 自带的 {{ .Envs.变量名 }} 模板读取，本文件本身不含密钥，升级时可直接替换。
-bindPort = 7000
-vhostHTTPPort = 8080                 # 只给 Caddy 用，必须用防火墙挡住公网访问（见 README）
+# 端口来自 .env（FRP_BIND_PORT 等，install.sh 可用参数指定），docker-compose 中带默认值
+bindPort = {{ .Envs.FRP_BIND_PORT }}
+vhostHTTPPort = {{ .Envs.FRP_VHOST_PORT }}   # 只给 Caddy 用，必须用防火墙挡住公网访问（见 README）
 subDomainHost = "{{ .Envs.FRP_SUBDOMAIN_HOST }}"
 detailedErrorsToClient = true        # 让家人在 frpc 日志里看到拒绝原因
 
@@ -13,7 +14,7 @@ transport.heartbeatTimeout = 90      # 必须显式设置，否则被禁用的�
 allowPorts = [{ start = {{ .Envs.FRP_PORT_MIN }}, end = {{ .Envs.FRP_PORT_MAX }} }]
 
 webServer.addr = "127.0.0.1"         # Dashboard 只监听回环，供 frp-auth 读取流量
-webServer.port = 7500
+webServer.port = {{ .Envs.FRP_DASHBOARD_PORT }}
 webServer.user = "admin"
 webServer.password = "{{ .Envs.FRP_DASHBOARD_PASSWORD }}"
 
@@ -22,6 +23,6 @@ log.level = "info"
 
 [[httpPlugins]]
 name = "frp-auth"
-addr = "127.0.0.1:7200"
+addr = "127.0.0.1:{{ .Envs.FRP_AUTH_PLUGIN_PORT }}"
 path = "/handler"
 ops = ["Login", "NewProxy", "CloseProxy", "Ping", "NewWorkConn", "NewUserConn"]

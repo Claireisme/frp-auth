@@ -1,5 +1,7 @@
-# 没有启用 ufw / firewalld 的服务器上，由 install.sh 安装：开机时用 iptables 挡住来自公网的 8080（frps vhost）
-# 与 7500（Dashboard，本身只监听回环，这里双保险）。只允许本机（Caddy）访问。
+# 没有启用 ufw / firewalld 的服务器上，由 install.sh 安装：开机时用 iptables 挡住来自公网的 frps 网页转发端口
+# （默认 8080）与 Dashboard 端口（默认 7500，本身只监听回环，这里双保险），只允许本机（Caddy）访问。
+# BLOCK_PORTS 由 install.sh 按实际端口改写（逗号分隔）。
+# 注意：ExecStart 中的 $$ 是 systemd 的转义，交给 sh 的是 $，变量由 sh 从环境中读取。
 [Unit]
 Description=frp-auth: block public access to frps vhost/dashboard ports
 After=network-pre.target
@@ -9,8 +11,9 @@ Wants=network-pre.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'for p in 8080 7500; do iptables -C INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport $p ! -i lo -j DROP; command -v ip6tables >/dev/null && { ip6tables -C INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null || ip6tables -I INPUT -p tcp --dport $p ! -i lo -j DROP; }; done; true'
-ExecStop=/bin/sh -c 'for p in 8080 7500; do iptables -D INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null; command -v ip6tables >/dev/null && ip6tables -D INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null; done; true'
+Environment=BLOCK_PORTS=8080,7500
+ExecStart=/bin/sh -c 'IFS=,; for p in $$BLOCK_PORTS; do iptables -C INPUT -p tcp --dport "$$p" ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport "$$p" ! -i lo -j DROP; if command -v ip6tables >/dev/null; then ip6tables -C INPUT -p tcp --dport "$$p" ! -i lo -j DROP 2>/dev/null || ip6tables -I INPUT -p tcp --dport "$$p" ! -i lo -j DROP; fi; done; true'
+ExecStop=/bin/sh -c 'IFS=,; for p in $$BLOCK_PORTS; do iptables -D INPUT -p tcp --dport "$$p" ! -i lo -j DROP 2>/dev/null; if command -v ip6tables >/dev/null; then ip6tables -D INPUT -p tcp --dport "$$p" ! -i lo -j DROP 2>/dev/null; fi; done; true'
 
 [Install]
 WantedBy=multi-user.target

@@ -30,6 +30,11 @@ frp-auth 一键安装
   --subdomain-host 域名    家人 http 服务的子域名后缀（默认 home.<主域名>）
   --email 邮箱             申请 HTTPS 证书用的邮箱
   --ports 起-止            分给家人的端口范围（默认 10000-19999）
+  --bind-port 端口         frpc 连接 frps 的端口（默认 7000，对公网开放）
+  --vhost-port 端口        frps 网页转发端口（默认 8080，只给 Caddy 用，会被防火墙挡住）
+  --dashboard-port 端口    frps Dashboard 端口（默认 7500，只监听本机）
+  --plugin-port 端口       frp-auth 插件接口端口（默认 7200，只监听本机）
+  --admin-port 端口        frp-auth 管理面板端口（默认 7300，只监听本机，由 Caddy 转发）
   --timezone 时区          默认取系统时区
   --dir 目录               安装目录（默认 /opt/frp-auth）
   --bin-dir 目录           frpauth 命令放在哪（默认 /usr/local/bin）
@@ -48,6 +53,7 @@ EOF
 DOMAIN="" FRP_HOST="" PANEL_HOST="" SUB_HOST="" EMAIL="" PORTS="" TZ_ARG=""
 INSTALL_DIR="/opt/frp-auth" BIN_DIR="/usr/local/bin" IMAGE="" FRPS_VERSION="$FRPS_VERSION_DEFAULT"
 SOURCE="" ASSUME_YES=0 SKIP_DNS=0 SKIP_FW=0 TLS_INTERNAL=0
+BIND_PORT=7000 VHOST_PORT=8080 DASHBOARD_PORT=7500 PLUGIN_PORT=7200 ADMIN_PORT=7300
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--domain) DOMAIN="$2"; shift ;;
@@ -57,6 +63,11 @@ while [ $# -gt 0 ]; do
 	--email) EMAIL="$2"; shift ;;
 	--ports) PORTS="$2"; shift ;;
 	--timezone) TZ_ARG="$2"; shift ;;
+	--bind-port) BIND_PORT="$2"; shift ;;
+	--vhost-port) VHOST_PORT="$2"; shift ;;
+	--dashboard-port) DASHBOARD_PORT="$2"; shift ;;
+	--plugin-port) PLUGIN_PORT="$2"; shift ;;
+	--admin-port) ADMIN_PORT="$2"; shift ;;
 	--dir) INSTALL_DIR="$2"; shift ;;
 	--bin-dir) BIN_DIR="$2"; shift ;;
 	--image) IMAGE="$2"; shift ;;
@@ -132,11 +143,26 @@ check_system() {
 	[ ! -f "$INSTALL_DIR/.env" ] || die "$INSTALL_DIR 已有安装：日常管理请用 frpauth；要重装请先 frpauth uninstall"
 }
 
-# 端口占用：80 / 443 / 7000 / 7200 / 7300 / 7500 / 8080 必须空闲
+# 固定端口（80 / 443 由 Caddy 签证书使用，不可改）与可配置的服务端口
+service_ports() { echo "80 443 $BIND_PORT $VHOST_PORT $DASHBOARD_PORT $PLUGIN_PORT $ADMIN_PORT"; }
+
+# 端口参数：必须是 1-65535 的数字，彼此不重复
+validate_ports() {
+	_seen=" "
+	for p in $(service_ports); do
+		case "$p" in "" | *[!0-9]*) die "端口必须是数字：$p" ;; esac
+		[ "$p" -ge 1 ] && [ "$p" -le 65535 ] || die "端口超出范围：$p"
+		case "$_seen" in *" $p "*) die "端口 $p 被重复使用（80 / 443 固定给 Caddy）" ;; esac
+		_seen="$_seen$p "
+	done
+}
+
+# 端口占用：上面这些端口必须空闲
 check_ports() {
+	validate_ports
 	command -v ss >/dev/null 2>&1 || { warn "没有 ss 命令，跳过端口占用检查"; return; }
 	_busy=""
-	for p in 80 443 7000 7200 7300 7500 8080; do
+	for p in $(service_ports); do
 		if ss -Hltn "sport = :$p" 2>/dev/null | grep -q .; then _busy="$_busy $p"; fi
 	done
 	[ -z "$_busy" ] || die "端口已被占用：$_busy（可用 ss -ltnp 查看是哪个程序）"
@@ -162,8 +188,8 @@ ask_questions() {
 	PORT_MIN="${PORTS%-*}" PORT_MAX="${PORTS#*-}"
 	case "$PORT_MIN$PORT_MAX" in *[!0-9]* | "") die "端口范围格式不对：$PORTS（如 10000-19999）" ;; esac
 	[ "$PORT_MIN" -ge 1024 ] && [ "$PORT_MAX" -le 65535 ] && [ "$PORT_MIN" -le "$PORT_MAX" ] || die "端口范围须在 1024-65535 之间：$PORTS"
-	for p in 7000 7200 7300 7500 8080; do
-		if [ "$p" -ge "$PORT_MIN" ] && [ "$p" -le "$PORT_MAX" ]; then die "端口范围不能包含系统端口 $p"; fi
+	for p in $(service_ports); do
+		if [ "$p" -ge "$PORT_MIN" ] && [ "$p" -le "$PORT_MAX" ]; then die "端口范围 $PORTS 不能包含服务端口 $p"; fi
 	done
 	if [ -z "$TZ_ARG" ]; then
 		TZ_ARG="$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || true)"
@@ -261,6 +287,13 @@ FRP_PORT_MAX=$PORT_MAX
 ACME_EMAIL=$EMAIL
 CADDY_GLOBAL_EXTRA=$_extra
 
+# 端口：FRP_BIND_PORT 对公网开放；其余只在本机使用（网页转发端口由防火墙挡住）。修改后执行 frpauth restart
+FRP_BIND_PORT=$BIND_PORT
+FRP_VHOST_PORT=$VHOST_PORT
+FRP_DASHBOARD_PORT=$DASHBOARD_PORT
+FRP_AUTH_PLUGIN_PORT=$PLUGIN_PORT
+FRP_AUTH_ADMIN_PORT=$ADMIN_PORT
+
 # 家人一键安装 frpc 时下载的版本与地址（国内可换成镜像）
 FRPC_VERSION=${FRPS_VERSION#v}
 FRPC_DOWNLOAD_BASE=$FRPC_DOWNLOAD_BASE_DEFAULT
@@ -297,31 +330,32 @@ setup_firewall() {
 		return
 	fi
 	if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
-		if confirm "检测到 ufw，是否自动放行 7000、80、443 与 $PORT_MIN-$PORT_MAX，并挡住 8080？"; then
-			ufw allow 7000/tcp >/dev/null
+		if confirm "检测到 ufw，是否自动放行 $BIND_PORT、80、443 与 $PORT_MIN-$PORT_MAX，并挡住 $VHOST_PORT？"; then
+			ufw allow "$BIND_PORT/tcp" >/dev/null
 			ufw allow 80/tcp >/dev/null
 			ufw allow 443/tcp >/dev/null
 			ufw allow "$PORT_MIN:$PORT_MAX/tcp" >/dev/null
 			ufw allow "$PORT_MIN:$PORT_MAX/udp" >/dev/null
-			ufw deny 8080/tcp >/dev/null
+			ufw deny "$VHOST_PORT/tcp" >/dev/null
 			say "ufw 已配置"
 		fi
 	elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-		if confirm "检测到 firewalld，是否自动放行 7000、80、443 与 $PORT_MIN-$PORT_MAX？"; then
-			for p in 7000/tcp 80/tcp 443/tcp "$PORT_MIN-$PORT_MAX/tcp" "$PORT_MIN-$PORT_MAX/udp"; do
+		if confirm "检测到 firewalld，是否自动放行 $BIND_PORT、80、443 与 $PORT_MIN-$PORT_MAX？"; then
+			for p in "$BIND_PORT/tcp" 80/tcp 443/tcp "$PORT_MIN-$PORT_MAX/tcp" "$PORT_MIN-$PORT_MAX/udp"; do
 				firewall-cmd --permanent --add-port="$p" >/dev/null
 			done
 			firewall-cmd --reload >/dev/null
-			say "firewalld 已配置（8080 未放行，保持关闭）"
+			say "firewalld 已配置（$VHOST_PORT 未放行，保持关闭）"
 		fi
 	elif command -v systemctl >/dev/null 2>&1 && command -v iptables >/dev/null 2>&1; then
-		# 没有防火墙时，至少要挡住 frps 的 8080：直连它会绕过 Caddy 的禁用与白名单检查
-		cp "$INSTALL_DIR/frp-auth-firewall.service" /etc/systemd/system/
+		# 没有防火墙时，至少要挡住 frps 的网页转发端口：直连它会绕过 Caddy 的禁用与白名单检查
+		sed "s/^Environment=BLOCK_PORTS=.*/Environment=BLOCK_PORTS=$VHOST_PORT,$DASHBOARD_PORT/" \
+			"$INSTALL_DIR/frp-auth-firewall.service" >/etc/systemd/system/frp-auth-firewall.service
 		systemctl daemon-reload
 		systemctl enable --now frp-auth-firewall.service >/dev/null
-		say "已安装 frp-auth-firewall 服务：挡住公网访问 8080 / 7500"
+		say "已安装 frp-auth-firewall 服务：挡住公网访问 $VHOST_PORT / $DASHBOARD_PORT"
 	else
-		warn "未找到 ufw / firewalld / iptables：请自行用防火墙挡住 8080 端口"
+		warn "未找到 ufw / firewalld / iptables：请自行用防火墙挡住 $VHOST_PORT 端口"
 	fi
 	rm -f "$INSTALL_DIR/frp-auth-firewall.service"
 }
@@ -332,7 +366,7 @@ main() {
 	check_ports
 	ask_questions
 	echo
-	echo "  frpc 连接地址：$FRP_HOST:7000"
+	echo "  frpc 连接地址：$FRP_HOST:$BIND_PORT"
 	echo "  管理面板：    https://$PANEL_HOST"
 	echo "  http 子域名： *.$SUB_HOST"
 	echo "  端口范围：    $PORT_MIN-$PORT_MAX，时区 $TZ_ARG，安装到 $INSTALL_DIR"
@@ -354,9 +388,9 @@ main() {
  一次性设置码：${_code:-（执行 frpauth setup-code 查看）}（24 小时内有效）
 
  请在云服务商的安全组 / 防火墙放行：
-   TCP 7000、80、443
+   TCP $BIND_PORT、80、443
    TCP + UDP $PORT_MIN-$PORT_MAX
- 不要放行 8080、7200、7300、7500。
+ 不要放行 $VHOST_PORT、$PLUGIN_PORT、$ADMIN_PORT、$DASHBOARD_PORT。
 
  日常管理：frpauth status | logs | backup | upgrade | restore
  密钥在 $INSTALL_DIR/.env，请定期执行 frpauth backup 并把备份文件保存到别处。
