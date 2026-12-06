@@ -73,6 +73,8 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/data:/data
       - ./caddy/config:/config
+      - ./caddy/sites:/etc/caddy/sites:ro
+      - ./caddy/srv:/srv:ro
     depends_on:
       frp-auth:
         condition: service_healthy

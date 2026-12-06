@@ -306,6 +306,7 @@ EOF
 	)
 	chmod 600 "$INSTALL_DIR/.env"
 	(umask 077 && mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/backups" "$INSTALL_DIR/caddy/data" "$INSTALL_DIR/caddy/config")
+	mkdir -p "$INSTALL_DIR/caddy/sites" "$INSTALL_DIR/caddy/srv"
 	# frp-auth 镜像以 distroless 的 nonroot 用户（65532）运行
 	if [ "$(id -u)" = 0 ]; then
 		chown 65532:65532 "$INSTALL_DIR/data"

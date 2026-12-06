@@ -131,6 +131,8 @@ curl -fsSL https://github.com/Claireisme/frp-auth/releases/latest/download/insta
 
 **备份**：数据库每天 04:00 自动备份到 `/opt/frp-auth/data/backup/`（保留 7 份），但它不含密钥。请定期执行 `frpauth backup`，并把生成的文件**复制到服务器以外**的地方保存。`.env` 中的 `FRP_AUTH_SECRET_KEY` 丢失后，已有用户的 token 无法解密，只能逐个重置。
 
+**同一台服务器上放其他网站**：Caddy 会加载 `/opt/frp-auth/caddy/sites/` 下的每个 `.caddy` 文件，静态文件放在 `/opt/frp-auth/caddy/srv/`（容器内路径 `/srv/`）。改完执行 `frpauth restart`。
+
 **本机调整**：需要改端口映射、加资源限制等，写在 `/opt/frp-auth/docker-compose.override.yml`，`frpauth` 会自动加载，升级和备份都不会覆盖它。
 
 ## 升级与回退

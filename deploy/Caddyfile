@@ -25,3 +25,6 @@ https:// {
 	}
 	reverse_proxy 127.0.0.1:{$FRP_VHOST_PORT}
 }
+
+# 同一台服务器上的其他站点：每个站点一个 .caddy 文件放进 /opt/frp-auth/caddy/sites/，静态文件放进 caddy/srv/
+import /etc/caddy/sites/*.caddy
