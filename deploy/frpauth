@@ -34,10 +34,19 @@ EOF
 }
 
 ORIG_PWD="$PWD"
+SELF="$0"
+case "$SELF" in /*) ;; */*) SELF="$ORIG_PWD/$SELF" ;; esac
 [ -f "$FRPAUTH_DIR/.env" ] || die "未在 $FRPAUTH_DIR 找到安装（可用 FRPAUTH_DIR 指定安装目录）"
 cd "$FRPAUTH_DIR"
 
-compose() { docker compose --project-directory "$FRPAUTH_DIR" -f "$FRPAUTH_DIR/docker-compose.yml" "$@"; }
+# 本机的自定义调整放在 docker-compose.override.yml（可选），升级不会覆盖它
+compose() {
+	if [ -f "$FRPAUTH_DIR/docker-compose.override.yml" ]; then
+		docker compose --project-directory "$FRPAUTH_DIR" -f "$FRPAUTH_DIR/docker-compose.yml" -f "$FRPAUTH_DIR/docker-compose.override.yml" "$@"
+	else
+		docker compose --project-directory "$FRPAUTH_DIR" -f "$FRPAUTH_DIR/docker-compose.yml" "$@"
+	fi
+}
 
 env_get() { sed -n "s/^$1=//p" .env | tail -n 1; }
 
@@ -76,7 +85,8 @@ wait_healthy() {
 }
 
 cmd_up() {
-	compose up -d --pull missing --remove-orphans
+	# 依赖未就绪时 compose 会以非 0 退出；是否成功统一由 wait_healthy 判断
+	compose up -d --pull missing --remove-orphans || true
 	say "等待服务就绪（最多 ${HEALTH_TIMEOUT} 秒）"
 	wait_healthy || {
 		compose ps
@@ -121,7 +131,9 @@ cmd_backup() {
 	_stage="$(mktemp -d "${TMPDIR:-/tmp}/frpauth-backup.XXXXXX")"
 	cp "$_snap" "$_stage/frp-auth.db"
 	rm -f "$_snap"
-	for f in .env docker-compose.yml frps.toml Caddyfile; do cp -p "$f" "$_stage/$f"; done
+	for f in .env docker-compose.yml docker-compose.override.yml frps.toml Caddyfile; do
+		[ -f "$f" ] && cp -p "$f" "$_stage/$f"
+	done
 	(umask 077 && mkdir -p backups)
 	_out="$FRPAUTH_DIR/backups/frpauth-backup-$_ts.tar.gz"
 	(umask 077 && tar -czf "$_out" -C "$_stage" .)
@@ -230,7 +242,7 @@ cmd_upgrade() {
 		mv -f .env.rollback .env
 		die "拉取镜像失败，未做任何改动（备份：$_bk）"
 	fi
-	compose up -d --remove-orphans
+	compose up -d --remove-orphans || true
 	say "等待新版本就绪（最多 ${HEALTH_TIMEOUT} 秒）"
 	if wait_healthy; then
 		rm -f .env.rollback
@@ -246,7 +258,7 @@ cmd_upgrade() {
 	tar -xzf "$_bk" -C "$_stage"
 	restore_db "$_stage/frp-auth.db" || warn "恢复数据库失败，请手动执行 frpauth restore $_bk"
 	rm -rf "$_stage"
-	compose up -d --remove-orphans
+	compose up -d --remove-orphans || true
 	if wait_healthy; then
 		die "升级失败，已回退到 $_old_image（frps $_old_frps），数据已恢复到升级前"
 	fi
@@ -275,8 +287,8 @@ cmd_uninstall() {
 	else
 		say "已卸载，数据保留在 $FRPAUTH_DIR（重新安装前可删除，或用 frpauth restore 恢复其中的备份）"
 	fi
-	_self="$(command -v frpauth 2>/dev/null || true)"
-	[ -n "$_self" ] && rm -f "$_self" 2>/dev/null || true
+	# 删除命令自身（$0 是脚本的实际路径，--bin-dir 非默认时也适用）
+	case "$SELF" in */frpauth) rm -f "$SELF" 2>/dev/null || true ;; esac
 }
 
 [ $# -gt 0 ] || { usage; exit 1; }

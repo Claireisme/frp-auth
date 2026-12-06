@@ -221,6 +221,8 @@ fetch_files() {
 		done
 		cp "$SOURCE/docker-compose.yml" "$SOURCE/frps.toml" "$SOURCE/Caddyfile" "$INSTALL_DIR/"
 		cp "$SOURCE/frpauth" "$SOURCE/systemd/frp-auth-firewall.service" "$INSTALL_DIR/"
+		# 可选的本机调整（如改网络），frpauth 会一并加载
+		[ ! -f "$SOURCE/docker-compose.override.yml" ] || cp "$SOURCE/docker-compose.override.yml" "$INSTALL_DIR/"
 		return
 	fi
 	case "$REPO$VERSION" in *__*) die "这是仓库中的未发布脚本：请用 --source deploy 指定部署文件目录，或下载 Release 中的 install.sh" ;; esac
