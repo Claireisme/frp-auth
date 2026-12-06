@@ -692,9 +692,13 @@ curl -fsSL https://<仓库>/install.sh | bash      # 也可先下载、阅读后
 6. 提示需放行的端口；ufw / firewalld 可选择自动配置，云安全组列出端口由用户放行。
 7. 显示管理面板地址和一次性设置码。
 
+> v1.3 补充（M4）：`install.sh --systemd` 只显示手工步骤，systemd unit 放在 `deploy/systemd/`（DECISIONS 第 50 条）；DNS 未生效时 `--yes` 模式只告警继续；全部配置集中在 `.env`（第 44 条）。
+
 ### 11.6 日常管理命令 frpauth
 
 安装时放入系统：`frpauth status | logs | upgrade | backup | restore | reset-password | uninstall`。`upgrade` 失败自动回退；`uninstall` 默认保留数据。
+
+> v1.3 补充（M4）：另有 `setup-code`、`cli`（执行任意 frp-auth 子命令）、`start | stop | restart`。`backup` 生成的完整备份包含 `.env`（密钥），`restore` 同时接受完整备份与每日自动备份的 `.db`。升级回退会同时恢复数据库（DECISIONS 第 45、46 条）。
 
 ### 11.7 frps 升级
 

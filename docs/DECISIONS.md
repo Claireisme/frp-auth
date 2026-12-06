@@ -59,3 +59,25 @@ SPEC 未写清处的取舍，原则：最简单、最安全。
 41. **限速的验收口径**：frp 的限速是令牌桶，桶容量为 1 秒的额度，开头会瞬间发出一整秒的量，之后按上限匀速。下载 2 MiB 时平均速度看起来是上限的 133%，下载 8 MiB 时为 107%。验收按持续速度（8 MiB）衡量；这属于 frp 本身的行为，写进 README 已知限制。
 42. **frps vhost 端口必须用防火墙挡住**：frps 的 http vhost 监听与 tcp 代理共用 `proxyBindAddr`，无法单独只监听回环。直接访问服务器的 8080 会绕过 Caddy 的 forward_auth（白名单、禁用即时生效失效），因此 8080 不得对公网开放。M4 的安装脚本会配置防火墙；README 已知限制中说明。
 43. **集成测试中的 Caddy**：与 frps 共享网络命名空间（等价于生产的 host 网络），只开 HTTP :8081。测试“重启 frps”时，共享命名空间的 frp-auth 与 Caddy 必须一起重启；生产中只重启 frps。
+
+## M4 部署与文档
+
+44. **套装的配置全部集中在 `.env`**：Docker 部署不使用 frp-auth.toml，frp-auth 只读 `FRP_AUTH_*` 环境变量；frps.toml 用 frp 自带的 `{{ .Envs.X }}` 模板、Caddyfile 用 `{$VAR}` 读取同一份 `.env`。三份配置因此天然一致，frps.toml / Caddyfile / docker-compose.yml 本身不含密钥，升级时可直接替换。`.env` 权限 600。
+45. **两层备份**：
+    - frp-auth 每天 04:00 用 `VACUUM INTO` 备份数据库到 `data/backup/`，保留 7 份（当天已有备份时跳过，重启不会重复备份）。
+    - `frpauth backup` 是完整备份：数据库一致快照 + `.env` + 配置文件，打成 tar.gz（600）。必须带 `.env`：没有 `FRP_AUTH_SECRET_KEY`，数据库中加密保存的用户 token 无法解密。
+    - 恢复前先校验备份（`integrity_check`、迁移版本不超过本程序、关键表存在），再把当前数据库另存为 `.before-restore`，删除 `-wal` / `-shm` 后替换；`frpauth restore` 还会先做一次完整备份。
+46. **升级自动回退**：升级前完整备份 → 改 `.env` 版本号（原文件存为 `.env.rollback`）→ 拉镜像 → `up -d` → 等待最多 120 秒。成功的标准是 frp-auth 健康检查通过、能读到 frps Dashboard（`frp-auth healthcheck --frps`）、Caddy 在运行。失败时恢复 `.env`，**并用升级前的备份恢复数据库**（新版本可能已迁移数据库结构），再用旧版本启动。另外 `migrate` 遇到比自身新的数据库版本时拒绝启动，不会读坏数据。`docker compose up` 在依赖不健康时会以非 0 退出，因此成败只由健康等待判断（e2e 测试发现此问题后修复）。
+47. **镜像只用版本号标签**：`.env` 中 frp-auth、frps、Caddy 都写死版本号（Caddy `2.8.4-alpine`），不用 `latest`；本机已有的版本号镜像不再重复拉取。frp-auth 镜像标签与 Git 标签一致（`vX.Y.Z`），`frpauth upgrade --version` 直接据此拼出镜像名。
+48. **防火墙**：ufw 或 firewalld 处于启用状态时，询问后放行 7000、80、443 与端口范围，并挡住 8080；两者都没有时安装 `frp-auth-firewall.service`（oneshot，开机用 iptables / ip6tables 丢弃非 lo 进入 8080、7500 的连接，规则可重复执行）。云服务商的安全组无法在服务器上配置，安装结束时列出需放行与不得放行的端口。
+49. **install.sh**：
+    - POSIX sh，`curl | sh` 时交互输入从 `/dev/tty` 读取；`--yes` 时全部取参数与默认值，适合自动化。
+    - 发布时由 release 工作流把 `__REPO__` / `__VERSION__` 替换成真实值，脚本因此固定下载同一次发布的部署文件包和镜像。仓库中未发布的脚本可用 `--source deploy` 从本地复制。
+    - DNS 检查用 `dns-check.<子域名后缀>` 检测泛解析；不通过时列出缺少的记录并等待，`--yes` 时只告警继续（Caddy 会自动重试签证书）。
+    - 已有安装时拒绝执行，避免覆盖密钥。
+50. **`install.sh --systemd` 只显示手工步骤**：SPEC 11 把 systemd 方式列为备选。自动化 systemd 安装需要处理二进制下载、用户与目录、多个 env 文件、Caddy 安装（各发行版不同），却缺少 Docker 方式的自动回退，且无法在本地验证。因此提供 `deploy/systemd/` 下的三个 unit 和 README 中的逐步说明，脚本只打印指引。
+51. **可选的 `docker-compose.override.yml`**：放在安装目录中，`frpauth` 自动加载，备份时一并打包，升级不会覆盖。用于本机调整，部署测试也用它把网络换成专用命名空间。
+52. **部署端到端测试的做法**：开发机 Docker 的 host 网络中端口可能已被占用，测试时三个服务改为共享一个专用容器的网络命名空间（等价于一台独立服务器），证书用 Caddy 自签（`--tls-internal`，即 `local_certs`）。测试工具 probe 在同一命名空间中运行，把所有连接拨到 127.0.0.1，相当于 DNS 已指向本机。升级失败用一个启动即退出的镜像模拟。
+53. **frp 新版本检测**：每周一运行，发现新版本后用 `scripts/bump-frp.sh` 改掉全部写死的版本号（含已测试版本列表），跑单元、集成、部署三类测试。**测试失败也开 PR**，标题注明，便于看到哪里需要适配；已有同名分支时跳过，不重复开 PR。用 `GITHUB_TOKEN` 开的 PR 不会再次触发 CI，测试结果写在 PR 正文中。
+54. **frps 不单独设健康检查**：官方 frps 镜像没有可用的健康检查命令；frps 是否正常由 frp-auth 读 Dashboard 判断（`healthcheck --frps`），`frpauth status` 与升级等待都用它。
+55. **未做的可选功能**：SPEC M4 中的家人只读门户（用户名 + token 登录查看自己的配置与流量）本次未实现。
