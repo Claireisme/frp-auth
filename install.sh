@@ -361,7 +361,7 @@ setup_firewall() {
 }
 
 main() {
-	say "frp-auth 安装（版本 $VERSION）"
+	case "$VERSION" in *__*) say "frp-auth 安装（未发布的开发版，使用本地部署文件）" ;; *) say "frp-auth 安装（版本 $VERSION）" ;; esac
 	check_system
 	check_ports
 	ask_questions
