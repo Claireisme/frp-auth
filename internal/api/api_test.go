@@ -28,6 +28,7 @@ type harness struct {
 	st      *store.Store
 	auth    *auth.Manager
 	cache   *cache.Cache
+	server  *Server
 	code    string
 	changes int
 }
@@ -61,6 +62,7 @@ func newHarness(t *testing.T, static fstest.MapFS) *harness {
 	if static != nil {
 		s.Static = static
 	}
+	h.server = s
 	h.srv = httptest.NewServer(s.Handler())
 	t.Cleanup(h.srv.Close)
 	return h
@@ -144,6 +146,7 @@ var authedRoutes = [][2]string{
 	{"POST", "/api/users/1/reset-token"}, {"GET", "/api/users/1/domains"}, {"POST", "/api/users/1/domains"},
 	{"DELETE", "/api/users/1/domains/1"}, {"GET", "/api/users/1/frpc.toml"},
 	{"GET", "/api/proxies"}, {"GET", "/api/logs"},
+	{"GET", "/api/dashboard/summary"}, {"GET", "/api/traffic"}, {"POST", "/api/users/1/install-links"},
 }
 
 func TestUnauthenticatedReturns401(t *testing.T) {

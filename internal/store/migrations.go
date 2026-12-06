@@ -96,4 +96,10 @@ CREATE TABLE install_links (
 	used_at   TEXT
 );
 `,
+	// v2（M3）：安装链接记录附带的示例代理与创建时间
+	`
+ALTER TABLE install_links ADD COLUMN examples TEXT NOT NULL DEFAULT '';
+ALTER TABLE install_links ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
+CREATE INDEX idx_install_links_user ON install_links(user_id);
+`,
 }

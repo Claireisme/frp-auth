@@ -1,0 +1,57 @@
+# frp-auth 一键安装：为 {{.User}} 安装 frpc {{.Version}}，注册为开机自动运行的计划任务（以 SYSTEM 身份运行）。
+# 由 install.bat 以管理员身份调用。本目录中的 frpc.toml 含连接凭据，安装后可删除整个文件夹。
+$ErrorActionPreference = 'Stop'
+$Version = '{{.Version}}'
+$Base = '{{.DownloadBase}}'
+
+function Say($msg) { Write-Host "==> $msg" -ForegroundColor Green }
+
+try {
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
+    $pkg = "frp_${Version}_windows_$arch"
+    $dir = Join-Path $env:ProgramData 'frpc'
+    $tmp = Join-Path $env:TEMP "frpc-install-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $dir, $tmp | Out-Null
+
+    Say "下载 frpc $Version（windows/$arch）"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -Uri "$Base/v$Version/$pkg.zip" -OutFile (Join-Path $tmp 'frp.zip')
+    Expand-Archive -Force -Path (Join-Path $tmp 'frp.zip') -DestinationPath $tmp
+
+    Say "停止旧的 frpc（如有）"
+    Stop-ScheduledTask -TaskName 'frpc' -ErrorAction SilentlyContinue
+    Get-Process -Name frpc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+
+    Say "安装到 $dir"
+    Copy-Item -Force (Join-Path $tmp "$pkg\frpc.exe") (Join-Path $dir 'frpc.exe')
+    $conf = Join-Path $dir 'frpc.toml'
+    if (Test-Path $conf) { Copy-Item -Force $conf "$conf.bak"; Say "已备份旧配置到 $conf.bak" }
+    Copy-Item -Force (Join-Path $PSScriptRoot 'frpc.toml') $conf
+    # 配置含凭据：只允许 SYSTEM 与管理员读取
+    icacls $conf /inheritance:r /grant:r 'SYSTEM:F' 'Administrators:F' | Out-Null
+
+    & (Join-Path $dir 'frpc.exe') verify -c $conf | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw '配置校验失败，请联系管理员' }
+
+    Say '注册开机自动运行'
+    $action = New-ScheduledTaskAction -Execute (Join-Path $dir 'frpc.exe') -Argument "-c `"$conf`"" -WorkingDirectory $dir
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+        -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    Unregister-ScheduledTask -TaskName 'frpc' -Confirm:$false -ErrorAction SilentlyContinue
+    Register-ScheduledTask -TaskName 'frpc' -Action $action -Trigger $trigger -Settings $settings -Principal $principal | Out-Null
+    Start-ScheduledTask -TaskName 'frpc'
+    Start-Sleep -Seconds 3
+    if (-not (Get-Process -Name frpc -ErrorAction SilentlyContinue)) { throw 'frpc 未能启动，可能被杀毒软件拦截，请把 C:\ProgramData\frpc 加入白名单后重试' }
+
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    Say '安装完成：frpc 已在后台运行，开机自动启动。'
+    Say '提示：本文件夹里的 frpc.toml 含连接凭据，现在可以删除整个安装包。'
+} catch {
+    Write-Host "安装失败：$($_.Exception.Message)" -ForegroundColor Red
+    Write-Host '如果提示下载失败，请检查网络；部分杀毒软件会误报 frpc，需要允许后重试。'
+    exit 1
+}

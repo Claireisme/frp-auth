@@ -11,6 +11,7 @@ import (
 
 	"frp-auth/internal/frpsapi"
 	"frp-auth/internal/model"
+	"frp-auth/internal/policy"
 	"frp-auth/internal/store"
 	"frp-auth/internal/usersvc"
 )
@@ -155,6 +156,7 @@ type userJSON struct {
 	DisplayName         string    `json:"display_name"`
 	Status              string    `json:"status"`
 	Expired             bool      `json:"expired"`
+	OverQuota           bool      `json:"over_quota"`
 	ExpireAt            *string   `json:"expire_at"`
 	PortMin             int       `json:"port_min"`
 	PortMax             int       `json:"port_max"`
@@ -195,6 +197,7 @@ func (s *Server) toUserJSON(u *model.User, monthTraffic map[int64]int64) userJSO
 		AllowedVisitorCIDRs: nonNil(u.AllowedVisitorCIDRs), Note: u.Note, LastLoginAt: timePtr(u.LastLoginAt),
 		LastLoginIP: u.LastLoginIP, CreatedAt: u.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: u.UpdatedAt.UTC().Format(time.RFC3339),
 		MonthTrafficBytes: monthTraffic[u.ID],
+		OverQuota:         policy.IsOverQuota(u.MonthlyQuotaBytes, monthTraffic[u.ID]),
 	}
 	if s.Cache != nil {
 		j.OnlineProxies = s.Cache.OnlineCount(u.Username)
@@ -204,10 +207,7 @@ func (s *Server) toUserJSON(u *model.User, monthTraffic map[int64]int64) userJSO
 
 // monthRange 返回本月第一天与最后一天（配置时区）。
 func (s *Server) monthRange() (string, string) {
-	now := s.Now().In(s.Cfg.Location)
-	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, s.Cfg.Location)
-	last := first.AddDate(0, 1, -1)
-	return first.Format("2006-01-02"), last.Format("2006-01-02")
+	return policy.MonthRange(s.Now(), s.Cfg.Location)
 }
 
 func (s *Server) monthTraffic() (map[int64]int64, error) {

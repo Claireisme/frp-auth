@@ -188,3 +188,48 @@ func TestReopenKeepsVersion(t *testing.T) {
 	}
 	s.Close()
 }
+
+func TestInstallLinks(t *testing.T) {
+	s := openTest(t)
+	id, err := s.CreateUser(newUser("mom", 10100, 10199), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := s.CreateInstallLink(InstallLink{UserID: id, Platform: "linux", Examples: "ssh", ExpireAt: now.Add(time.Hour)}, "h1", now); err != nil {
+		t.Fatal(err)
+	}
+	s.CreateInstallLink(InstallLink{UserID: id, Platform: "linux", ExpireAt: now.Add(-time.Second)}, "h2", now)
+	s.CreateInstallLink(InstallLink{UserID: id, Platform: "windows", ExpireAt: now.Add(time.Hour)}, "h3", now)
+
+	if _, err := s.PeekInstallLink("h1", now); err != nil {
+		t.Fatal("未使用的链接应可查看")
+	}
+	l, err := s.ConsumeInstallLink("h1", now)
+	if err != nil || l.UserID != id || l.Platform != "linux" || l.Examples != "ssh" {
+		t.Fatalf("首次使用应成功: %+v %v", l, err)
+	}
+	if _, err := s.ConsumeInstallLink("h1", now); !errors.Is(err, ErrNotFound) {
+		t.Fatal("用过一次后应失效")
+	}
+	if _, err := s.ConsumeInstallLink("h2", now); !errors.Is(err, ErrNotFound) {
+		t.Fatal("过期后应失效")
+	}
+	if _, err := s.ConsumeInstallLink("nope", now); !errors.Is(err, ErrNotFound) {
+		t.Fatal("不存在应失效")
+	}
+	if err := s.RevokeInstallLinks(id, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PeekInstallLink("h3", now); !errors.Is(err, ErrNotFound) {
+		t.Fatal("撤销后应失效")
+	}
+	// 删除用户级联删除链接
+	s.CreateInstallLink(InstallLink{UserID: id, Platform: "linux", ExpireAt: now.Add(time.Hour)}, "h4", now)
+	if err := s.DeleteUser(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PeekInstallLink("h4", now); !errors.Is(err, ErrNotFound) {
+		t.Fatal("删除用户后链接应消失")
+	}
+}

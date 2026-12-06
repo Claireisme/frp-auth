@@ -294,6 +294,10 @@ func (s *Service) ResetToken(id int64) (string, error) {
 	if err := s.Store.SetUserToken(id, enc, hash); err != nil {
 		return "", err
 	}
+	// 未使用的一次性安装链接一并作废：重置 token 往往意味着旧配置泄露，链接可能也已外传
+	if err := s.Store.RevokeInstallLinks(id, time.Now()); err != nil {
+		return "", err
+	}
 	s.audit(&id, "token_reset", map[string]any{"username": u.Username})
 	s.changed()
 	return token, nil

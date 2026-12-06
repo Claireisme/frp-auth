@@ -84,6 +84,14 @@ func (s *Server) Handler() http.Handler {
 	authed("GET /api/users/{id}/frpc.toml", s.handleFrpcConfig)
 	authed("GET /api/proxies", s.handleListProxies)
 	authed("GET /api/logs", s.handleListLogs)
+	authed("GET /api/dashboard/summary", s.handleSummary)
+	authed("GET /api/traffic", s.handleTraffic)
+	authed("POST /api/users/{id}/install-links", s.handleCreateInstallLink)
+
+	// 不需要管理员登录：Caddy 回调（只接受回环来源）与家人用的一次性安装链接
+	mux.HandleFunc("GET /caddy/ask", s.handleCaddyAsk)
+	mux.HandleFunc("GET /caddy/auth", s.handleCaddyAuth)
+	mux.HandleFunc("GET /i/{code}", s.handleInstall)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "接口不存在")

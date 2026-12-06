@@ -1,0 +1,132 @@
+#!/bin/sh
+# frp-auth 一键安装：为 {{.User}} 安装 frpc {{.Version}} 并注册开机自启（Linux / 树莓派 / macOS）。
+# 本脚本由一次性链接生成，链接现已失效。脚本内含连接凭据，请勿转发。
+set -eu
+
+FRP_VERSION="{{.Version}}"
+DOWNLOAD_BASE="{{.DownloadBase}}"
+
+say() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
+die() { printf '\033[1;31m错误：\033[0m %s\n' "$*" >&2; exit 1; }
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then
+	command -v sudo >/dev/null 2>&1 || die "需要 root 权限：请切换到 root 后，在管理面板重新生成安装链接再运行"
+	SUDO="sudo"
+	say "需要管理员权限，可能会提示输入本机密码"
+	$SUDO true || die "获取管理员权限失败"
+fi
+
+case "$(uname -s)" in
+	Linux) OS=linux ;;
+	Darwin) OS=darwin ;;
+	*) die "不支持的系统 $(uname -s)：Windows 请使用安装包，NAS 请使用 Docker 命令" ;;
+esac
+case "$(uname -m)" in
+	x86_64 | amd64) ARCH=amd64 ;;
+	aarch64 | arm64) ARCH=arm64 ;;
+	armv7* | armv6*) ARCH=arm ;;
+	*) die "不支持的 CPU 架构 $(uname -m)" ;;
+esac
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+PKG="frp_${FRP_VERSION}_${OS}_${ARCH}"
+URL="$DOWNLOAD_BASE/v$FRP_VERSION/$PKG.tar.gz"
+say "下载 frpc $FRP_VERSION（$OS/$ARCH）"
+if command -v curl >/dev/null 2>&1; then
+	curl -fL --retry 3 --connect-timeout 15 -o "$TMP/frp.tar.gz" "$URL" || die "下载失败：$URL"
+elif command -v wget >/dev/null 2>&1; then
+	wget -q -T 30 -O "$TMP/frp.tar.gz" "$URL" || die "下载失败：$URL"
+else
+	die "需要 curl 或 wget"
+fi
+tar -xzf "$TMP/frp.tar.gz" -C "$TMP" || die "解压失败"
+[ -x "$TMP/$PKG/frpc" ] || die "安装包中没有 frpc"
+
+umask 077
+cat >"$TMP/frpc.toml" <<'{{.EOF}}'
+{{.Config}}
+{{.EOF}}
+
+"$TMP/$PKG/frpc" verify -c "$TMP/frpc.toml" >/dev/null || die "配置校验失败，请联系管理员"
+
+if [ "$OS" = linux ]; then
+	BIN=/usr/local/bin/frpc
+	CONF_DIR=/etc/frpc
+else
+	BIN=/usr/local/bin/frpc
+	CONF_DIR=/usr/local/etc/frpc
+fi
+CONF="$CONF_DIR/frpc.toml"
+
+say "安装到 $BIN，配置写入 $CONF"
+$SUDO mkdir -p "$(dirname "$BIN")" "$CONF_DIR"
+$SUDO chmod 700 "$CONF_DIR"
+if [ -f "$CONF" ]; then
+	$SUDO cp -p "$CONF" "$CONF.bak"
+	say "已备份旧配置到 $CONF.bak"
+fi
+$SUDO cp "$TMP/$PKG/frpc" "$BIN.new"
+$SUDO chmod 755 "$BIN.new"
+$SUDO mv -f "$BIN.new" "$BIN"
+$SUDO cp "$TMP/frpc.toml" "$CONF"
+$SUDO chmod 600 "$CONF"
+
+if [ "$OS" = linux ]; then
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		$SUDO tee /etc/systemd/system/frpc.service >/dev/null <<UNIT
+[Unit]
+Description=frp client (frp-auth)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$BIN -c $CONF
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+		$SUDO systemctl daemon-reload
+		$SUDO systemctl enable frpc >/dev/null 2>&1
+		$SUDO systemctl restart frpc
+		sleep 2
+		if $SUDO systemctl is-active --quiet frpc; then
+			say "frpc 已启动并设为开机自启。查看日志：sudo journalctl -u frpc -f"
+		else
+			die "frpc 启动失败，请运行 sudo journalctl -u frpc -n 50 查看原因"
+		fi
+	else
+		say "未检测到 systemd，请手动运行：$BIN -c $CONF"
+	fi
+else
+	LABEL=frp-auth.frpc
+	PLIST=/Library/LaunchDaemons/$LABEL.plist
+	$SUDO tee "$PLIST" >/dev/null <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>$LABEL</string>
+	<key>ProgramArguments</key>
+	<array><string>$BIN</string><string>-c</string><string>$CONF</string></array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>StandardOutPath</key><string>/var/log/frpc.log</string>
+	<key>StandardErrorPath</key><string>/var/log/frpc.log</string>
+</dict>
+</plist>
+PLIST
+	$SUDO chmod 644 "$PLIST"
+	$SUDO launchctl bootout system/$LABEL >/dev/null 2>&1 || true
+	$SUDO launchctl bootstrap system "$PLIST" || die "注册开机自启失败"
+	say "frpc 已启动并设为开机自启。查看日志：tail -f /var/log/frpc.log"
+fi
+say "安装完成"
