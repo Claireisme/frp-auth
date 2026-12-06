@@ -1,0 +1,9 @@
+bin/
+data/
+test/integration/.work/
+test/deploy/.work/
+web/node_modules/
+web/dist/
+coverage.out
+.git/
+.env

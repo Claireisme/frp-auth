@@ -1,0 +1,24 @@
+# 不用 Docker 时的手动部署（见 README「不用 Docker 部署」）。frp-auth 以专用用户运行。
+[Unit]
+Description=frp-auth (frps multi-user plugin and admin panel)
+After=network-online.target
+Wants=network-online.target
+Before=frps.service
+
+[Service]
+Type=simple
+User=frp-auth
+Group=frp-auth
+EnvironmentFile=/etc/frp-auth/frp-auth.env
+ExecStart=/usr/local/bin/frp-auth -c /etc/frp-auth/frp-auth.toml serve
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/frp-auth
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

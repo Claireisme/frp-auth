@@ -1,0 +1,27 @@
+# Caddy 配置（由 install.sh 部署）：按需证书，无需 DNS 插件。站点相关的值来自 .env。
+{
+	email {$ACME_EMAIL}
+	{$CADDY_GLOBAL_EXTRA}
+	on_demand_tls {
+		# 只为已分配给某个用户的子域名 / 自定义域名签证书
+		ask http://127.0.0.1:7300/caddy/ask
+	}
+}
+
+# 管理面板（家人的一次性安装链接 /i/... 也走这里）
+{$PANEL_DOMAIN} {
+	encode gzip
+	reverse_proxy 127.0.0.1:7300
+}
+
+# 家人的 http 服务：*.<子域名后缀> 与自定义域名
+https:// {
+	tls {
+		on_demand
+	}
+	# 每个请求先问 frp-auth：账号是否可用、访问者 IP 是否在白名单内
+	forward_auth 127.0.0.1:7300 {
+		uri /caddy/auth
+	}
+	reverse_proxy 127.0.0.1:8080
+}

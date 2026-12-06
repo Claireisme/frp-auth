@@ -1,0 +1,16 @@
+# 没有启用 ufw / firewalld 的服务器上，由 install.sh 安装：开机时用 iptables 挡住来自公网的 8080（frps vhost）
+# 与 7500（Dashboard，本身只监听回环，这里双保险）。只允许本机（Caddy）访问。
+[Unit]
+Description=frp-auth: block public access to frps vhost/dashboard ports
+After=network-pre.target
+Before=docker.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for p in 8080 7500; do iptables -C INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport $p ! -i lo -j DROP; command -v ip6tables >/dev/null && { ip6tables -C INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null || ip6tables -I INPUT -p tcp --dport $p ! -i lo -j DROP; }; done; true'
+ExecStop=/bin/sh -c 'for p in 8080 7500; do iptables -D INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null; command -v ip6tables >/dev/null && ip6tables -D INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null; done; true'
+
+[Install]
+WantedBy=multi-user.target

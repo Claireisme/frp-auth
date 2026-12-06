@@ -1,0 +1,19 @@
+# 不用 Docker 时的手动部署：官方 frps 二进制。frps.toml 中的 {{ .Envs.* }} 从 EnvironmentFile 读取。
+[Unit]
+Description=frps (official frp server)
+After=network-online.target frp-auth.service
+Wants=network-online.target
+Requires=frp-auth.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+EnvironmentFile=/etc/frp-auth/frps.env
+ExecStart=/usr/local/bin/frps -c /etc/frp-auth/frps.toml
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,68 @@
+# frp-auth 完整套装：官方 frps + frp-auth + Caddy。由 install.sh 部署到 /opt/frp-auth，
+# 所有可变的值都在同目录的 .env 中（权限 600）。日常管理用 frpauth 命令，不要直接改本文件。
+#
+# 三个服务都使用 host 网络：frps 回调插件、frp-auth 读取 Dashboard、Caddy 转发都走 127.0.0.1。
+name: frp-auth
+
+services:
+  frp-auth:
+    image: ${FRP_AUTH_IMAGE}
+    network_mode: host
+    restart: unless-stopped
+    command: ["serve"]
+    environment:
+      TZ: ${TZ}
+      FRP_AUTH_TIMEZONE: ${TZ}
+      FRP_AUTH_DATABASE_PATH: /data/frp-auth.db
+      FRP_AUTH_DATABASE_BACKUP_DIR: /data/backup
+      FRP_AUTH_SECURITY_SECRET_KEY: ${FRP_AUTH_SECRET_KEY}
+      FRP_AUTH_FRPS_PUBLIC_ADDR: ${FRP_DOMAIN}
+      FRP_AUTH_FRPS_GLOBAL_TOKEN: ${FRP_GLOBAL_TOKEN}
+      FRP_AUTH_FRPS_SUBDOMAIN_HOST: ${FRP_SUBDOMAIN_HOST}
+      FRP_AUTH_FRPS_ALLOW_PORTS: ${FRP_PORT_MIN}-${FRP_PORT_MAX}
+      FRP_AUTH_FRPS_DASHBOARD_PASSWORD: ${FRP_DASHBOARD_PASSWORD}
+      FRP_AUTH_INSTALL_FRPC_VERSION: ${FRPC_VERSION}
+      FRP_AUTH_INSTALL_DOWNLOAD_BASE: ${FRPC_DOWNLOAD_BASE}
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "/frp-auth", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  frps:
+    image: fatedier/frps:${FRPS_VERSION}
+    network_mode: host
+    restart: unless-stopped
+    command: ["-c", "/etc/frp/frps.toml"]
+    environment:
+      TZ: ${TZ}
+      FRP_SUBDOMAIN_HOST: ${FRP_SUBDOMAIN_HOST}
+      FRP_GLOBAL_TOKEN: ${FRP_GLOBAL_TOKEN}
+      FRP_PORT_MIN: ${FRP_PORT_MIN}
+      FRP_PORT_MAX: ${FRP_PORT_MAX}
+      FRP_DASHBOARD_PASSWORD: ${FRP_DASHBOARD_PASSWORD}
+    volumes:
+      - ./frps.toml:/etc/frp/frps.toml:ro
+    depends_on:
+      frp-auth:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:${CADDY_VERSION}
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      ACME_EMAIL: ${ACME_EMAIL}
+      PANEL_DOMAIN: ${PANEL_DOMAIN}
+      CADDY_GLOBAL_EXTRA: ${CADDY_GLOBAL_EXTRA:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/data:/data
+      - ./caddy/config:/config
+    depends_on:
+      frp-auth:
+        condition: service_healthy
