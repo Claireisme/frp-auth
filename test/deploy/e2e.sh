@@ -24,10 +24,21 @@ step() { printf '\n\033[1;34m### %s\033[0m\n' "$*"; }
 ok() { printf '\033[1;32m  ✓ %s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31m  ✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
-probe() { docker run --rm --network "container:$HOSTC" -e PROBE_PASSWORD -v "$WORK/probe:/probe:ro" busybox:1.37 /probe "$@"; }
+probe() { docker run --rm --network "container:$HOSTC" -e PROBE_PASSWORD -e PROBE_LOCAL_PORT -v "$WORK/probe:/probe:ro" busybox:1.37 /probe "$@"; }
 frpauth() { "$WORK/bin/frpauth" "$@"; }
 
 cleanup() {
+	_rc=$?
+	# 失败时先保存各服务日志（清理会删除容器）
+	if [ "$_rc" != 0 ] && [ -f "$WORK/opt/docker-compose.yml" ]; then
+		mkdir -p "$WORK/logs"
+		docker logs frpauth-e2e-frpc >"$WORK/logs/frpc.log" 2>&1 || true
+		for s in frp-auth frps caddy; do
+			docker compose --project-directory "$WORK/opt" -f "$WORK/opt/docker-compose.yml" -f "$WORK/opt/docker-compose.override.yml" \
+				logs --no-color "$s" >"$WORK/logs/$s.log" 2>&1 || true
+		done
+		echo "失败时的服务日志已保存到 $WORK/logs/" >&2
+	fi
 	docker rm -f frpauth-e2e-frpc >/dev/null 2>&1 || true
 	if [ -f "$WORK/opt/docker-compose.yml" ]; then
 		docker compose --project-directory "$WORK/opt" -f "$WORK/opt/docker-compose.yml" -f "$WORK/opt/docker-compose.override.yml" down --remove-orphans >/dev/null 2>&1 || true
