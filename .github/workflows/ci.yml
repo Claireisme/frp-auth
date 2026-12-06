@@ -26,6 +26,14 @@ jobs:
           sudo apt-get install -y -qq dash shellcheck >/dev/null
           for f in install.sh deploy/frpauth test/deploy/e2e.sh scripts/*.sh; do sh -n "$f" && dash -n "$f"; done
           shellcheck -s sh -S warning install.sh deploy/frpauth scripts/*.sh test/deploy/e2e.sh
+      - name: 镜像离线包打包测试（发布时同样的脚本，arm64 验证跨架构）
+        run: |
+          go install github.com/google/go-containerregistry/cmd/crane@v0.20.3
+          FRPS="$(sed -n 's/^FRPS_VERSION_DEFAULT="\(.*\)"/\1/p' install.sh)"
+          CADDY="$(sed -n 's/^CADDY_VERSION_DEFAULT="\(.*\)"/\1/p' install.sh)"
+          sh scripts/image-bundle.sh arm64 /tmp/images-arm64.tar.gz ghcr.io/claireisme/frp-auth:v0.1.0 "fatedier/frps:$FRPS" "caddy:$CADDY"
+          gzip -dc /tmp/images-arm64.tar.gz | docker load
+          docker image inspect ghcr.io/claireisme/frp-auth:v0.1.0 "fatedier/frps:$FRPS" "caddy:$CADDY" >/dev/null
 
   integration:
     runs-on: ubuntu-latest

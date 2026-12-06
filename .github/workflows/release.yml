@@ -61,6 +61,7 @@ jobs:
 
       - name: Docker 镜像离线包（frp-auth + frps + caddy，按架构）
         run: |
+          go install github.com/google/go-containerregistry/cmd/crane@v0.20.3
           FRPS="$(sed -n 's/^FRPS_VERSION_DEFAULT="\(.*\)"/\1/p' install.sh)"
           CADDY="$(sed -n 's/^CADDY_VERSION_DEFAULT="\(.*\)"/\1/p' install.sh)"
           for arch in amd64 arm64; do
