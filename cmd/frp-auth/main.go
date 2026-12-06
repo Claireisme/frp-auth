@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	_ "time/tzdata" // 运行镜像里没有时区数据库时也能识别 timezone
 )
 
 // Version 在构建时通过 -ldflags 注入。
@@ -30,6 +31,9 @@ const usage = `frp-auth —— frps 多用户插件
   user domain rm <用户名> <值>
   user config <用户名> [--example ssh,rdp,web,nas]   输出 frpc.toml
   proxy list [用户名]                  列出代理及在线状态
+  backup [-o 文件]                     备份数据库（运行中也可执行）
+  restore <备份文件>                   恢复数据库（须先停止服务）
+  healthcheck [--frps]                检查服务是否正常（Docker 健康检查用）
   version                             显示版本
 
 配置文件默认 ./frp-auth.toml，也可用环境变量 FRP_AUTH_CONFIG 指定；
@@ -73,6 +77,12 @@ func run(args []string, out io.Writer) error {
 		return cmdAdmin(path, rest[1:], out)
 	case "proxy":
 		return cmdProxy(path, rest[1:], out)
+	case "backup":
+		return cmdBackup(path, rest[1:], out)
+	case "restore":
+		return cmdRestore(path, rest[1:], out)
+	case "healthcheck":
+		return cmdHealthcheck(path, rest[1:], out)
 	default:
 		fmt.Fprint(out, usage)
 		return fmt.Errorf("未知命令 %q", rest[0])

@@ -177,6 +177,18 @@ func TestServe(t *testing.T) {
 	if !strings.Contains(ab.String(), `"needs_setup":true`) {
 		t.Fatalf("管理面板应可访问且需要设置: %s", ab.String())
 	}
+	// 健康检查：插件接口正常即通过；带 --frps 时 frps 不可达应失败
+	if out, err := runCLI(t, "healthcheck"); err != nil || !strings.Contains(out, "ok") {
+		t.Fatalf("healthcheck 应通过: %v %s", err, out)
+	}
+	if _, err := runCLI(t, "healthcheck", "--frps"); err == nil {
+		t.Fatal("frps 不可达时 healthcheck --frps 应失败")
+	}
+	// 运行中备份
+	bk := filepath.Join(t.TempDir(), "b.db")
+	if out, err := runCLI(t, "backup", "-o", bk); err != nil || !strings.Contains(out, bk) {
+		t.Fatalf("运行中备份失败: %v %s", err, out)
+	}
 	// 命令行禁用后，缓存刷新周期内生效
 	if _, err := runCLI(t, "user", "disable", "mom"); err != nil {
 		t.Fatal(err)
@@ -194,6 +206,37 @@ func TestServe(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve 未退出")
+	}
+}
+
+func TestBackupRestoreCLI(t *testing.T) {
+	dir := setEnv(t)
+	t.Setenv("FRP_AUTH_DATABASE_BACKUP_DIR", filepath.Join(dir, "backup"))
+	if _, err := runCLI(t, "user", "add", "mom"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCLI(t, "backup")
+	if err != nil || !strings.Contains(out, filepath.Join(dir, "backup", "frp-auth-")) {
+		t.Fatalf("默认备份到 backup_dir: %v %s", err, out)
+	}
+	bk := strings.TrimSpace(out)
+	if _, err := runCLI(t, "user", "add", "dad", "--ports", "10100-10199"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "restore", bk); err != nil || !strings.Contains(out, "已恢复") {
+		t.Fatalf("恢复失败: %v %s", err, out)
+	}
+	out, _ = runCLI(t, "user", "list")
+	if !strings.Contains(out, "mom") || strings.Contains(out, "dad") {
+		t.Fatalf("恢复后应只有 mom: %s", out)
+	}
+	junk := filepath.Join(dir, "junk")
+	os.WriteFile(junk, []byte("x"), 0o600)
+	if _, err := runCLI(t, "restore", junk); err == nil {
+		t.Fatal("无效备份应报错")
+	}
+	if _, err := runCLI(t, "restore"); err == nil {
+		t.Fatal("缺少参数应报错")
 	}
 }
 

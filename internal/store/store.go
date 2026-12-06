@@ -70,6 +70,10 @@ func (s *Store) migrate() error {
 	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&ver); err != nil {
 		return err
 	}
+	if ver > len(migrations) {
+		// 数据库由更新版本的 frp-auth 迁移过：旧程序不能安全使用，回退时需要同时恢复升级前的备份
+		return fmt.Errorf("数据库版本 v%d 比本程序支持的 v%d 新：请使用新版 frp-auth，或恢复升级前的备份", ver, len(migrations))
+	}
 	for i := ver; i < len(migrations); i++ {
 		tx, err := s.db.Begin()
 		if err != nil {

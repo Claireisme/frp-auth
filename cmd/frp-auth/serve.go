@@ -112,7 +112,7 @@ func cmdServe(path string) error {
 	check := min(time.Second, e.cfg.CacheRefresh())
 	go cache.RunRefresher(e.cfg.CacheRefresh(), check, stop, changed, func() error { return reloadCache(e.store, c) })
 	go collector.Run(e.cfg.StatsPoll(), stop)
-	go (&stats.Maintenance{Store: e.store, Cache: c, Loc: e.cfg.Location}).Run(stop)
+	go (&stats.Maintenance{Store: e.store, Cache: c, Loc: e.cfg.Location, BackupDir: e.cfg.Database.BackupDir}).Run(stop)
 	go func() {
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()

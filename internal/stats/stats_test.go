@@ -3,6 +3,7 @@ package stats
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -261,5 +262,34 @@ func TestQueryTraffic(t *testing.T) {
 	rows, _ = e.st.QueryTraffic(store.TrafficQuery{ProxyName: "dad.b", From: "2026-12-01", To: "2026-12-01"})
 	if len(rows) != 1 || rows[0].BytesIn != 5 {
 		t.Fatalf("按代理筛选错误: %+v", rows)
+	}
+}
+
+func TestBackupIfDue(t *testing.T) {
+	e := setup(t)
+	dir := filepath.Join(t.TempDir(), "backup")
+	m := &Maintenance{Store: e.st, Cache: e.cache, Loc: sh, BackupDir: dir, Now: func() time.Time { return e.now }}
+	e.now = time.Date(2026, 12, 6, 3, 59, 0, 0, sh)
+	if p, _ := m.BackupIfDue(); p != "" {
+		t.Fatal("04:00 前不应备份")
+	}
+	for d := 0; d < 9; d++ {
+		e.now = time.Date(2026, 12, 6+d, 4, 0, 30, 0, sh)
+		p, err := m.BackupIfDue()
+		if err != nil || p == "" {
+			t.Fatalf("第 %d 天应备份: %v", d, err)
+		}
+		if again, _ := m.BackupIfDue(); again != "" {
+			t.Fatal("同一天只备份一次")
+		}
+	}
+	// 重启（新的 Maintenance）后当天已有备份，不重复
+	m2 := &Maintenance{Store: e.st, Cache: e.cache, Loc: sh, BackupDir: dir, Now: func() time.Time { return e.now }}
+	if p, _ := m2.BackupIfDue(); p != "" {
+		t.Fatal("重启后当天已有备份，不应重复")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 7 {
+		t.Fatalf("应只保留 7 份，实际 %d", len(entries))
 	}
 }
