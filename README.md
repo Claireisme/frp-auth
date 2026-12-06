@@ -79,7 +79,13 @@
 **第 2 步：在服务器上以 root 执行安装脚本**，回答三个问题（主域名、证书邮箱、端口范围）：
 
 ```bash
-curl -fsSL https://github.com/<仓库>/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Claireisme/frp-auth/releases/latest/download/install.sh | sh
+```
+
+不想逐项回答，可以把参数写在命令里（全部参数见 `sh install.sh --help`）：
+
+```bash
+curl -fsSL https://github.com/Claireisme/frp-auth/releases/latest/download/install.sh | sh -s -- --domain example.com --email you@example.com --yes
 ```
 
 也可以先下载、阅读后再执行：`curl -fsSLO …/install.sh && less install.sh && sh install.sh`。
@@ -267,7 +273,7 @@ make release
 
 ## 发布
 
-推送 `vX.Y.Z` 标签后，GitHub Actions（[.github/workflows/release.yml](.github/workflows/release.yml)）构建二进制与多架构镜像 `ghcr.io/<仓库>:vX.Y.Z`，把仓库与版本号写进 `install.sh`，连同部署文件一起上传到 Release。
+推送 `vX.Y.Z` 标签后，GitHub Actions（[.github/workflows/release.yml](.github/workflows/release.yml)）构建二进制与多架构镜像 `ghcr.io/claireisme/frp-auth:vX.Y.Z`，把仓库与版本号写进 `install.sh`，连同部署文件一起上传到 Release。
 
 手工升级仓库中写死的 frp 版本：`scripts/bump-frp.sh v0.xx.x`（frp-update 工作流也用它）。
 
@@ -298,3 +304,7 @@ test/integration/    docker compose 集成测试
 test/deploy/         部署端到端测试（e2e.sh + probe）
 .github/workflows/   CI、发布、frp 新版本检测
 ```
+
+## 许可证
+
+[MIT](LICENSE)。frp-auth 不包含 frp 的代码，只通过官方插件接口与官方 frps 配合使用；frp 本身使用 Apache-2.0 许可证。
