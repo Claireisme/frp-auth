@@ -73,9 +73,8 @@
         </el-tab-pane>
 
         <el-tab-pane label="流量" name="traffic">
-          <el-empty description="按日流量图表将在 M3 提供">
-            <div class="muted">本月已用 {{ formatBytes(user.month_traffic_bytes) }}</div>
-          </el-empty>
+          <UserTraffic v-if="tab === 'traffic'" :user-id="user.id" :username="user.username"
+            :used="user.month_traffic_bytes" :quota="user.monthly_quota_bytes" />
         </el-tab-pane>
 
         <el-tab-pane label="客户端配置" name="config">
@@ -97,7 +96,10 @@
           </div>
           <pre class="code-box" v-loading="configLoading">{{ config }}</pre>
 
-          <h3 class="sub">运行方法</h3>
+          <h3 class="sub">一键安装（推荐）</h3>
+          <InstallPanel :user-id="user.id" :examples="examples" />
+
+          <h3 class="sub">手动运行</h3>
           <p>
             从 <el-link type="primary" href="https://github.com/fatedier/frp/releases" target="_blank" rel="noopener noreferrer">frp 发布页</el-link>
             下载对应平台的 frp（版本 {{ settings?.frp_tested?.join(' / ') }}），解压后把 <span class="mono">frpc.toml</span> 放到 frpc 同一目录：
@@ -126,6 +128,8 @@ import { copyText, formatBytes, formatDate, formatTime, run } from '../utils'
 import StatusTag from '../components/StatusTag.vue'
 import QuotaBar from '../components/QuotaBar.vue'
 import ProxyTable from '../components/ProxyTable.vue'
+import UserTraffic from '../components/UserTraffic.vue'
+import InstallPanel from '../components/InstallPanel.vue'
 
 const route = useRoute()
 const router = useRouter()

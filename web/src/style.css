@@ -1,5 +1,27 @@
 :root {
   --app-gap: 16px;
+  /* 图表分类色：固定顺序，按实体分配（参考调色板，浅色 / 深色分别校验） */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-4: #f2a600;
+  --viz-5: #ee7fac;
+  --viz-6: #008a17;
+  --viz-7: #6a4ce2;
+  --viz-8: #ec4647;
+  --viz-other: #a3a3a3;
+}
+
+html.dark {
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --viz-4: #d28e05;
+  --viz-5: #e24d8b;
+  --viz-6: #0aac23;
+  --viz-7: #9887ef;
+  --viz-8: #eb6263;
+  --viz-other: #6b6b6b;
 }
 
 html,
@@ -100,7 +122,7 @@ body,
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: var(--app-gap);
   margin-bottom: var(--app-gap);
 }

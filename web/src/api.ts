@@ -87,6 +87,7 @@ export interface User {
   display_name: string
   status: 'active' | 'disabled'
   expired: boolean
+  over_quota: boolean
   expire_at: string | null
   port_min: number
   port_max: number
@@ -159,6 +160,43 @@ export interface ServerInfo {
     curConns: number
     proxyTypeCount: Record<string, number>
   }
+}
+
+export interface DailyTraffic {
+  date: string
+  bytes_in: number
+  bytes_out: number
+}
+
+export interface Summary {
+  users_total: number
+  users_active: number
+  users_expired: number
+  users_disabled: number
+  users_overquota: number
+  online_users: number
+  online_proxies: number
+  today_bytes: number
+  month_bytes: number
+  daily: DailyTraffic[]
+  top_users: { id: number; username: string; display_name: string; bytes: number; quota_bytes: number }[]
+  timezone: string
+}
+
+export interface TrafficRow {
+  period: string
+  proxy_name?: string
+  bytes_in: number
+  bytes_out: number
+}
+
+export interface InstallLink {
+  code: string
+  path: string
+  platform: 'linux' | 'darwin' | 'windows' | 'docker'
+  expire_at: string
+  frpc_version: string
+  docker_image: string
 }
 
 export interface Page<T> {
