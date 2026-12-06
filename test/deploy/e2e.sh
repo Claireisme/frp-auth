@@ -59,8 +59,8 @@ wait_ok() {
 	ok "$_desc"
 }
 
-users_has() { probe users | grep -qx "$1"; }
-users_lacks() { ! probe users | grep -qx "$1"; }
+users_has() { probe users | grep -x "$1" >/dev/null; }
+users_lacks() { ! probe users | grep -x "$1" >/dev/null; }
 
 start_frpc() {
 	docker rm -f frpauth-e2e-frpc >/dev/null 2>&1 || true
