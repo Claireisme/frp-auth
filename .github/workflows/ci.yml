@@ -37,4 +37,5 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: make it
-      - run: make e2e
+      # 生产中 install.sh / frpauth 以 root 运行（数据库快照属于容器内的 nonroot 用户，权限 600），测试保持一致
+      - run: sudo env "PATH=$PATH" HOME="$HOME" make e2e

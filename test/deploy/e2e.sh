@@ -7,6 +7,12 @@
 # （docker-compose.override.yml），等价于一台独立的“服务器”；证书用 Caddy 自签（--tls-internal）。
 set -eu
 
+# Linux 上须以 root 运行（与生产一致）：数据库快照属于容器内的 nonroot 用户（65532），权限 600
+if [ "$(uname -s)" = Linux ] && [ "$(id -u)" != 0 ]; then
+	echo "请以 root 运行：sudo env \"PATH=\$PATH\" make e2e" >&2
+	exit 1
+fi
+
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$ROOT/test/deploy/.work"
 HOSTC=frpauth-e2e-host

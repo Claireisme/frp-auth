@@ -44,11 +44,11 @@ jobs:
         id: test
         run: |
           scripts/bump-frp.sh "${{ steps.ver.outputs.latest }}"
-          result() { if "$@" > "/tmp/$1-$2.log" 2>&1; then echo "✅"; else echo "❌"; fi; }
+          result() { if "$@" > "/tmp/make-${@: -1}.log" 2>&1; then echo "✅"; else echo "❌"; fi; }
           make web > /dev/null
           unit="$(result make test)"
           it="$(result make it)"
-          e2e="$(result make e2e)"
+          e2e="$(result sudo env "PATH=$PATH" HOME="$HOME" make e2e)"
           {
             echo "unit=$unit"; echo "it=$it"; echo "e2e=$e2e"
             if [ "$unit$it$e2e" = "✅✅✅" ]; then echo "ok=true"; else echo "ok=false"; fi
