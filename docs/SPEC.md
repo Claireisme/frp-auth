@@ -694,6 +694,8 @@ curl -fsSL https://<仓库>/install.sh | bash      # 也可先下载、阅读后
 
 > v1.3 补充（M4）：`install.sh --systemd` 只显示手工步骤，systemd unit 放在 `deploy/systemd/`（DECISIONS 第 50 条）；DNS 未生效时 `--yes` 模式只告警继续；全部配置集中在 `.env`（第 44 条）。
 
+> v1.4 补充（M5）：`--region cn --mirror <镜像站>` 时所有文件从镜像站下载并按 SHA256SUMS 校验，Docker 镜像用离线包导入；`--mode ip` 用 IP + 端口访问面板（自签证书、公钥固定），只提供 tcp / udp；家人设备的 frpc 缓存在服务器上由面板提供下载（DECISIONS 第 58-62 条）。
+
 ### 11.6 日常管理命令 frpauth
 
 安装时放入系统：`frpauth status | logs | upgrade | backup | restore | reset-password | uninstall`。`upgrade` 失败自动回退；`uninstall` 默认保留数据。
@@ -763,6 +765,14 @@ curl -fsSL https://<仓库>/install.sh | bash      # 也可先下载、阅读后
 - [ ] 全新 VPS、DNS 已生效的情况下，执行 install.sh 后 10 分钟内完成上线。
 - [ ] `make release` 产出 linux/amd64 和 linux/arm64 两个二进制文件。
 - [ ] 备份文件可以正常恢复；`frpauth upgrade` 失败能自动回退。
+
+### M5 大陆服务器与 IP 模式（v1.4 新增）
+
+范围：大陆服务器不访问 GitHub / Docker Hub 也能安装、升级；没有备案域名时用 IP + 端口；家人设备不访问 GitHub 也能一键安装 frpc。
+
+- [ ] `--region cn --mirror` 安装全程只访问镜像站；镜像内容与 SHA256SUMS 不符时停止安装。
+- [ ] `--mode ip` 安装后面板在 `https://<IP>:8443` 可用，80 / 443 不被占用；家人端安装命令校验证书公钥。
+- [ ] IP 模式下 http 代理被拒绝并提示改用 tcp；tcp 代理正常。
 
 ## 13. 给 Claude Code 的开发指令
 

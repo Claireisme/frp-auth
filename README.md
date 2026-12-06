@@ -18,6 +18,7 @@
 | M2 管理后台 | ✅ 已完成 |
 | M3 统计与限制 | ✅ 已完成 |
 | M4 部署与文档 | ✅ 已完成 |
+| M5 大陆服务器与 IP 模式 | ✅ 已完成 |
 
 ### M1 已完成
 
@@ -64,6 +65,12 @@
 - 多架构镜像（linux/amd64、linux/arm64）与 GitHub Release 自动发布；每周检测 frp 新版本并自动测试、开 PR
 - 部署端到端测试 `make e2e`：真实执行 install.sh，并验证备份恢复与升级失败回退
 
+### M5 已完成
+
+- 大陆服务器（`--region cn --mirror <镜像站>`）：部署文件、Docker 镜像离线包、frpc 全部从镜像站下载并按 SHA256SUMS 校验，不访问 GitHub / Docker Hub；升级同样走镜像站
+- IP 模式（`--mode ip`，适合没有备案域名）：面板用十年期自签证书，监听 `IP:8443`；家人端安装命令按证书公钥指纹校验服务器；只提供 tcp / udp
+- 家人设备的 frpc 安装包缓存在服务器上，由面板提供下载，家人设备不需要访问 GitHub
+
 ## 三步上线
 
 **准备**：一台 1 核 512MB 的 Linux VPS（amd64 或 arm64，有公网 IP），一个域名。
@@ -97,6 +104,34 @@ curl -fsSL https://github.com/Claireisme/frp-auth/releases/latest/download/insta
 **第 3 步：打开 `https://panel.example.com`**，输入设置码、设置管理员密码，然后给每位家人创建用户，在「客户端配置」里生成一次性安装链接发给他们。
 
 > 设置码找不到了：`frpauth setup-code`。全部参数（非交互安装、自定义子域名等）：`sh install.sh --help`。
+
+### 大陆服务器
+
+大陆服务器访问不了 GitHub、Docker Hub，安装时改从镜像站下载。镜像站是一个同步了本项目 GitHub Release 的网站，目录结构与 Release 相同（`<镜像站>/<版本>/<文件>`），例如 [工具箱网站](https://github.com/Claireisme/toolkit) 的 `/dl/frp`。所有文件都按发布的 `SHA256SUMS` 校验，镜像站无法篡改。
+
+**有备案域名**：与上面三步相同，安装命令加两个参数：
+
+```bash
+curl -fsSL https://<镜像站>/frp | sh -s -- --region cn --mirror https://<镜像站>/dl/frp
+```
+
+**没有备案域名（IP 模式）**：未备案的域名在大陆服务器上用不了 80 / 443，改用 IP + 端口访问，不需要配 DNS：
+
+```bash
+curl -fsSL https://<镜像站>/frp | sh -s -- --region cn --mirror https://<镜像站>/dl/frp --mode ip
+```
+
+IP 模式与域名模式的区别：
+
+| | 域名模式 | IP 模式 |
+| --- | --- | --- |
+| 管理面板 | `https://panel.<域名>`，Let's Encrypt 证书 | `https://<IP>:8443`（`--panel-port` 可改），自签证书 |
+| 家人的服务 | tcp / udp 端口，以及 http 子域名 | 只有 tcp / udp 端口 |
+| 需放行的端口 | TCP 7000、80、443，端口范围 | TCP 7000、8443，端口范围 |
+
+自签证书的浏览器会提示「不安全」：安装结束时（以及面板「设置」页）显示证书的 SHA-256 指纹，核对一致后继续访问即可。家人的一键安装命令带有 `--pinnedpubkey`，只信任这张证书；Windows 安装包同样按指纹校验。证书有效期十年，重装时沿用（`certs/` 目录），已发出的安装命令不会失效。
+
+装好之后，家人设备从服务器本机下载 frpc（安装时已缓存到 `caddy/srv/frpc/`），不需要访问 GitHub。境外服务器也会缓存，大陆的家人同样受益。
 
 ### 更改端口
 
@@ -189,7 +224,9 @@ frpauth upgrade --frps v0.73.0      # 只升级 frps
 - **frps 的 http 端口（默认 8080）必须用防火墙挡住，只让 Caddy 访问**：frps 无法让它单独只监听回环，直连 8080 会绕过 Caddy 的白名单与禁用检查
 - 流量每 60 秒采集一次，超配额最多晚约 1 分钟生效；http 代理的流量在连接关闭后才计入
 - 限速是令牌桶：开头会瞬间发出 1 秒的额度，之后按上限匀速（下载 8 MiB 平均约为上限的 107%）
-- 一键安装需要家人的设备能访问 frp 发布包下载地址（默认 GitHub）；国内网络可在 `.env` 的 `FRPC_DOWNLOAD_BASE`（或 `[install] download_base`）中换成镜像
+- 家人设备的 frpc 由服务器本机提供下载（安装时缓存）；用 `--frps-version` 指定了非默认版本时不缓存，仍从 GitHub 下载
+- NAS（Docker）方式运行的 frpc 镜像来自 Docker Hub，大陆的 NAS 需要自行配置镜像加速
+- IP 模式不提供 http 子域名（没有域名）；家人的网页服务请用 tcp 端口访问
 - 发布的镜像在 ghcr.io；首次发布后需在 GitHub 的 Packages 设置中把镜像设为 Public，服务器才能匿名拉取
 
 ## 本地开发与运行
@@ -275,7 +312,7 @@ make release
 
 ## 发布
 
-推送 `vX.Y.Z` 标签后，GitHub Actions（[.github/workflows/release.yml](.github/workflows/release.yml)）构建二进制与多架构镜像 `ghcr.io/claireisme/frp-auth:vX.Y.Z`，把仓库与版本号写进 `install.sh`，连同部署文件一起上传到 Release。
+推送 `vX.Y.Z` 标签后，GitHub Actions（[.github/workflows/release.yml](.github/workflows/release.yml)）构建二进制与多架构镜像 `ghcr.io/claireisme/frp-auth:vX.Y.Z`，把仓库与版本号写进 `install.sh`，连同部署文件一起上传到 Release。另附大陆服务器用的离线文件：各架构的 Docker 镜像离线包（`frp-auth-images-<架构>.tar.gz`，含 frp-auth、frps、Caddy）和只含 frpc 的家人设备安装包（`scripts/frpc-bundle.sh` 从 frp 官方发布重新打包），全部列在 `SHA256SUMS` 中。
 
 手工升级仓库中写死的 frp 版本：`scripts/bump-frp.sh v0.xx.x`（frp-update 工作流也用它）。
 

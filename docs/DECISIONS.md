@@ -83,3 +83,11 @@ SPEC 未写清处的取舍，原则：最简单、最安全。
 55. **未做的可选功能**：SPEC M4 中的家人只读门户（用户名 + token 登录查看自己的配置与流量）本次未实现。
 56. **服务端口可配置**：除 80 / 443 外，frps 的 bindPort、vhostHTTPPort、Dashboard 端口与 frp-auth 的插件、面板端口都放进 `.env`（`FRP_BIND_PORT` 等），frps.toml、Caddyfile、docker-compose、防火墙规则统一读取；`install.sh` 用 `--bind-port` 等参数指定，并检查端口不重复、不落在家人端口范围内、未被占用。docker-compose 中给这些变量写了默认值，旧版安装的 `.env` 不含它们时行为不变。80 / 443 不开放修改：按需证书的 HTTP / TLS-ALPN 验证只能走这两个端口。
 57. **防火墙单元的变量转义**：systemd 会先展开 `ExecStart` 中的 `$变量`，原先 `sh -c '… $p …'` 里的 `$p` 被展开为空，规则实际没有生效。改为 `$$p`（systemd 转义为 `$` 交给 sh），挡住的端口从 `Environment=BLOCK_PORTS=` 读取，由 install.sh 按实际端口改写。
+
+## M5 大陆服务器与 IP 模式
+
+58. **大陆服务器的下载来源**：GitHub、ghcr.io、Docker Hub 在大陆不可用或极慢。`--region cn` 时所有文件都从 `--mirror` 镜像站下载，镜像站目录结构与 GitHub Release 相同（`<镜像>/<版本>/<文件>`，境外默认镜像就是 GitHub Release 本身），所以同一份 install.sh 两种情况都能用。Docker 镜像不走镜像加速器，而是随发布附带按架构的离线包（`docker save` 导出 frp-auth、frps、Caddy），下载后 `docker load`；`.env` 记录镜像站（`FRPAUTH_MIRROR`），`frpauth upgrade` 从镜像站的 `latest.txt` 取最新版本、下载离线包。没有 Docker 时先装系统软件源的 `docker.io` + compose 插件（大陆云主机的软件源一般已是国内源），没有 compose 插件再用阿里云镜像的 docker-ce。
+59. **IP 模式用自签证书 + 公钥固定**：没有备案域名时无法申请公网证书，大陆服务器的 80 / 443 也可能被拦截，因此面板改在非标准端口（默认 8443）提供 HTTPS，证书由 `frp-auth gencert` 生成（ECDSA P-256，SAN 为服务器 IP，有效期十年）。不用 Caddy 的 `tls internal`：它的叶子证书每 12 小时轮换，指纹无法固定。家人端安装命令用 `curl -k --pinnedpubkey sha256//…`：跳过 CA 校验，但只接受这张证书的公钥（pinning 不受 `-k` 影响）；Windows 安装包由 install.ps1 编译一个校验回调，按证书 SHA-256 比对。证书已存在时 `gencert` 不覆盖，重装后已发出的安装命令仍然有效。客户端不发 SNI，Caddy 用 `default_sni` 按 IP 选证书。frp-auth 读取证书（`install.pin_cert`）计算指纹，写进安装链接响应与脚本，面板设置页显示 SHA-256 指纹供核对。
+60. **家人设备的 frpc 缓存在服务器上**：大陆的家人设备（无论服务器在哪）同样访问不了 GitHub。每次发布附带只含 frpc 与 LICENSE 的安装包（从 frp 官方发布下载、按官方校验和验证后，用原文件名和原目录结构重新打包，体积约为原包的一半），安装时缓存到 `caddy/srv/frpc/v<版本>/`，由面板的 `/dl/frpc/` 提供下载，`FRPC_DOWNLOAD_BASE` 指向这里。安装脚本因此不必区分来源。只缓存与默认 frps 版本一致的 frpc；用 `--frps-version` 指定其他版本或缓存失败时退回 GitHub。
+61. **镜像站内容必须与发布一致**：install.sh 先下载发布的 `SHA256SUMS`，每个文件下载后都比对，不一致立即停止（不导入镜像、不写 `.env`），镜像站被篡改或下载不完整都会被发现；工具箱网站同步时也做同样的校验。`--mirror` 允许 `file://`，部署测试用本地目录模拟镜像站。
+62. **IP 模式不提供 http 代理**：没有域名就没有子域名，也没有可签证书的 Host。配置 `frps.http_proxies = false`（`.env` 的 `FRP_HTTP_PROXIES`）时插件拒绝 http / https / tcpmux 代理并提示改用 tcp，新用户默认类型变为 tcp、udp，面板隐藏“网站”示例。不靠“子域名后缀为空”推断：接入已有 frps 时可能只用自定义域名。
