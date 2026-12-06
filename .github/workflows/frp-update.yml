@@ -1,0 +1,85 @@
+# frp 新版本检测（SPEC 11.7）：每周检查 fatedier/frp 的最新发布，有新版本时用它跑单元测试、集成测试和部署测试，
+# 并开一个 PR 报告结果。测试失败也会开 PR（标题标注），方便查看哪里不兼容。
+name: frp-update
+
+on:
+  schedule:
+    - cron: "0 2 * * 1" # 每周一 02:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检查最新版本
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest="$(gh api repos/fatedier/frp/releases/latest --jq .tag_name)"
+          current="v$(sed -n 's/^FRP_VERSION ?= v//p' Makefile)"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "当前 $current，最新 $latest"
+          if [ "$latest" = "$current" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --heads origin "frp-update/$latest" >/dev/null; then
+            echo "已有 frp-update/$latest 分支，跳过"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.ver.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - if: steps.ver.outputs.skip != 'true'
+        uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+
+      - name: 升级版本号并测试
+        if: steps.ver.outputs.skip != 'true'
+        id: test
+        run: |
+          scripts/bump-frp.sh "${{ steps.ver.outputs.latest }}"
+          result() { if "$@" > "/tmp/$1-$2.log" 2>&1; then echo "✅"; else echo "❌"; fi; }
+          make web > /dev/null
+          unit="$(result make test)"
+          it="$(result make it)"
+          e2e="$(result make e2e)"
+          {
+            echo "unit=$unit"; echo "it=$it"; echo "e2e=$e2e"
+            if [ "$unit$it$e2e" = "✅✅✅" ]; then echo "ok=true"; else echo "ok=false"; fi
+          } >> "$GITHUB_OUTPUT"
+          for f in /tmp/make-*.log; do echo "::group::$f"; tail -n 80 "$f"; echo "::endgroup::"; done
+
+      - name: 开 PR
+        if: steps.ver.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.ver.outputs.latest }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "frp-update/$v"
+          git commit -am "升级 frp 到 $v"
+          git push origin "frp-update/$v"
+          if [ "${{ steps.test.outputs.ok }}" = true ]; then title="升级 frp 到 $v（测试通过）"; else title="升级 frp 到 $v（测试失败，需要适配）"; fi
+          gh pr create --base "${{ github.event.repository.default_branch }}" --head "frp-update/$v" --title "$title" --body "$(cat <<BODY
+          frp 发布了 [$v](https://github.com/fatedier/frp/releases/tag/$v)，本 PR 由 frp-update 工作流自动生成。
+
+          | 测试 | 结果 |
+          | --- | --- |
+          | 单元测试 make test | ${{ steps.test.outputs.unit }} |
+          | 集成测试 make it（真实 frps/frpc $v） | ${{ steps.test.outputs.it }} |
+          | 部署测试 make e2e | ${{ steps.test.outputs.e2e }} |
+
+          详细日志见 [工作流运行记录](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})。
+
+          合并前请人工核对：
+          - frp 的更新说明中插件协议（pkg/plugin/server）与 Dashboard API 是否有变化
+          - README「适配的 frp 版本」一节
+          BODY
+          )"

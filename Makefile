@@ -36,7 +36,8 @@ release: web
 	@for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o bin/frp-auth-linux-$$arch ./cmd/frp-auth || exit 1; \
 	done
-	@ls -l bin/
+	cd bin && (sha256sum frp-auth-linux-amd64 frp-auth-linux-arm64 2>/dev/null || shasum -a 256 frp-auth-linux-amd64 frp-auth-linux-arm64) > SHA256SUMS
+	@ls -l bin/ && cat bin/SHA256SUMS
 
 clean:
 	rm -rf bin test/integration/.work test/deploy/.work coverage.out

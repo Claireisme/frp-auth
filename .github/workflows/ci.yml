@@ -1,0 +1,40 @@
+# 持续集成：单元测试、前端构建、集成测试（真实 frps/frpc）与部署端到端测试（install.sh + frpauth）
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: make web
+      - run: make test
+      - run: make cover
+      - name: 脚本语法检查
+        run: |
+          sudo apt-get install -y -qq dash shellcheck >/dev/null
+          for f in install.sh deploy/frpauth test/deploy/e2e.sh scripts/bump-frp.sh; do sh -n "$f" && dash -n "$f"; done
+          shellcheck -s sh -S warning install.sh deploy/frpauth scripts/bump-frp.sh
+
+  integration:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: make it
+      - run: make e2e
