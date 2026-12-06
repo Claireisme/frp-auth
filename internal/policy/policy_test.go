@@ -175,6 +175,9 @@ func TestCheckNewProxy(t *testing.T) {
 			want: "no free port left in your range 10100-10102",
 		},
 		{name: "http 自己的子域名", in: in(func(x *NewProxyInput) { x.ProxyType = "http"; x.Subdomain = "Mom-NAS" })},
+		{name: "IP 模式拒绝 http", in: in(func(x *NewProxyInput) { x.ProxyType = "http"; x.Subdomain = "Mom-NAS"; x.NoHTTP = true }), want: "IP mode"},
+		{name: "IP 模式拒绝 tcpmux", in: in(func(x *NewProxyInput) { x.ProxyType = "tcpmux"; x.Subdomain = "Mom-NAS"; x.NoHTTP = true }), want: "IP mode"},
+		{name: "IP 模式 tcp 照常", in: in(func(x *NewProxyInput) { x.NoHTTP = true }), wantPort: 10100},
 		{name: "http 别人的子域名", in: in(func(x *NewProxyInput) { x.ProxyType = "http"; x.Subdomain = "dad-nas" }), want: `subdomain "dad-nas" is not assigned to you, yours: mom-nas`},
 		{name: "http 自己的自定义域名", in: in(func(x *NewProxyInput) { x.ProxyType = "http"; x.CustomDomains = []string{"Photos.Example.com."} })},
 		{name: "http 别人的自定义域名", in: in(func(x *NewProxyInput) {

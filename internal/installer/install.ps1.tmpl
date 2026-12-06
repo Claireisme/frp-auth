@@ -3,6 +3,8 @@
 $ErrorActionPreference = 'Stop'
 $Version = '{{.Version}}'
 $Base = '{{.DownloadBase}}'
+# 非空时下载地址是服务器的自签证书：只接受这张证书（按 SHA-256 指纹比对）
+$Pin = '{{.PinCertSHA256}}'
 
 function Say($msg) { Write-Host "==> $msg" -ForegroundColor Green }
 
@@ -15,6 +17,28 @@ try {
 
     Say "下载 frpc $Version（windows/$arch）"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    if ($Pin) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+public static class FrpAuthPin {
+    public static string Pin;
+    public static bool Check(object sender, X509Certificate cert, X509Chain chain, SslPolicyErrors errors) {
+        using (var sha = SHA256.Create()) {
+            return BitConverter.ToString(sha.ComputeHash(cert.GetRawCertData())).Replace("-", "") == Pin;
+        }
+    }
+    public static void Enable(string pin) {
+        Pin = pin;
+        ServicePointManager.ServerCertificateValidationCallback = Check;
+    }
+}
+"@
+        [FrpAuthPin]::Enable($Pin)
+    }
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -UseBasicParsing -Uri "$Base/v$Version/$pkg.zip" -OutFile (Join-Path $tmp 'frp.zip')
     Expand-Archive -Force -Path (Join-Path $tmp 'frp.zip') -DestinationPath $tmp

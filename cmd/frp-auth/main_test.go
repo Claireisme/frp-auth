@@ -273,3 +273,29 @@ func TestServeBadConfig(t *testing.T) {
 		t.Fatalf("非回环监听应启动失败: %v", err)
 	}
 }
+
+func TestGencert(t *testing.T) {
+	dir := t.TempDir()
+	out, err := runCLI(t, "gencert", "--ip", "203.0.113.7", "--dir", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "已生成自签证书") || !strings.Contains(out, "pubkey=sha256//") {
+		t.Fatalf("输出不符: %s", out)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "panel.key")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("私钥权限应为 600: %v %v", fi, err)
+	}
+	// 再次运行不覆盖，指纹不变
+	out2, err := runCLI(t, "gencert", "--ip", "203.0.113.7", "--dir", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := func(s string) string { return s[strings.Index(s, "pubkey="):] }
+	if !strings.Contains(out2, "沿用") || pin(out2) != pin(out) {
+		t.Fatalf("已有证书时应沿用: %s", out2)
+	}
+	if _, err := runCLI(t, "gencert", "--ip", "not-an-ip", "--dir", t.TempDir()); err == nil {
+		t.Fatal("无效 IP 应报错")
+	}
+}

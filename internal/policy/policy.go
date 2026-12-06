@@ -115,6 +115,8 @@ type NewProxyInput struct {
 	// Reserved 为已预占、尚未上线的端口
 	Reserved map[int]bool
 	Now      time.Time
+	// NoHTTP：服务器没有域名（IP 模式），不提供 http / https / tcpmux 代理
+	NoHTTP bool
 }
 
 // NewProxyResult 是放行时的结果。Patch 为需要改写的 JSON 字段，为空表示原样放行。
@@ -155,6 +157,9 @@ func CheckNewProxy(in NewProxyInput) (*NewProxyResult, error) {
 			return nil, reject("remote port %d not in your range %d-%d", in.RemotePort, u.PortMin, u.PortMax)
 		}
 	case "http", "https", "tcpmux":
+		if in.NoHTTP {
+			return nil, reject("proxy type %q is unavailable: this server has no domain (IP mode), use tcp with a remotePort instead", in.ProxyType)
+		}
 		if in.Subdomain == "" && len(in.CustomDomains) == 0 {
 			return nil, reject("subdomain or customDomains is required")
 		}

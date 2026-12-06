@@ -97,6 +97,7 @@ func cmdServe(path string) error {
 	defer async.Close()
 
 	h := plugin.NewHandler(c, async)
+	h.NoHTTP = !e.cfg.Frps.HTTPProxies
 	am := auth.NewManager(e.store, e.keys.JWT)
 	stop := make(chan struct{})
 	// 每秒检查 data_version，命令行等外部进程修改后 1 秒内生效；另按 refresh_interval 兜底全量刷新

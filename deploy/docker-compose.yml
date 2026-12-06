@@ -27,8 +27,12 @@ services:
       FRP_AUTH_FRPS_DASHBOARD_PASSWORD: ${FRP_DASHBOARD_PASSWORD}
       FRP_AUTH_INSTALL_FRPC_VERSION: ${FRPC_VERSION}
       FRP_AUTH_INSTALL_DOWNLOAD_BASE: ${FRPC_DOWNLOAD_BASE}
+      # IP 模式：面板自签证书（家人端安装命令据此校验服务器），且不提供 http 代理
+      FRP_AUTH_INSTALL_PIN_CERT: ${FRP_AUTH_PIN_CERT:-}
+      FRP_AUTH_FRPS_HTTP_PROXIES: ${FRP_HTTP_PROXIES:-true}
     volumes:
       - ./data:/data
+      - ./certs:/certs:ro
     healthcheck:
       test: ["CMD", "/frp-auth", "healthcheck"]
       interval: 10s
@@ -69,8 +73,10 @@ services:
       CADDY_GLOBAL_EXTRA: ${CADDY_GLOBAL_EXTRA:-}
       FRP_AUTH_ADMIN_PORT: ${FRP_AUTH_ADMIN_PORT:-7300}
       FRP_VHOST_PORT: ${FRP_VHOST_PORT:-8080}
+      PANEL_PORT: ${PANEL_PORT:-443}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
       - ./caddy/data:/data
       - ./caddy/config:/config
       - ./caddy/sites:/etc/caddy/sites:ro

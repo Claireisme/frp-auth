@@ -11,7 +11,14 @@
 # 管理面板（家人的一次性安装链接 /i/... 也走这里）
 {$PANEL_DOMAIN} {
 	encode gzip
-	reverse_proxy 127.0.0.1:{$FRP_AUTH_ADMIN_PORT}
+	# 家人端安装时从这里下载 frpc（安装时缓存在本机 caddy/srv/frpc/，家人设备不需要访问 GitHub）
+	handle_path /dl/frpc/* {
+		root * /srv/frpc
+		file_server
+	}
+	handle {
+		reverse_proxy 127.0.0.1:{$FRP_AUTH_ADMIN_PORT}
+	}
 }
 
 # 家人的 http 服务：*.<子域名后缀> 与自定义域名

@@ -85,7 +85,7 @@
             <el-checkbox-group v-model="examples" @change="loadConfig">
               <el-checkbox value="ssh">SSH</el-checkbox>
               <el-checkbox value="rdp">远程桌面</el-checkbox>
-              <el-checkbox value="web">网站</el-checkbox>
+              <el-checkbox v-if="settings?.http_proxies !== false" value="web">网站</el-checkbox>
               <el-checkbox value="nas">NAS</el-checkbox>
             </el-checkbox-group>
           </div>

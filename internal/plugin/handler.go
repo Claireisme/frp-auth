@@ -40,6 +40,8 @@ type Handler struct {
 	Cache    *cache.Cache
 	Recorder Recorder
 	Now      func() time.Time
+	// NoHTTP：IP 模式，拒绝 http / https / tcpmux 代理
+	NoHTTP bool
 
 	userIPLimiter *ratelimit.Limiter // 用户名 + IP：每分钟 10 次失败，封 5 分钟
 	ipLimiter     *ratelimit.Limiter // 单 IP：每分钟 60 次失败，封 5 分钟
@@ -175,7 +177,7 @@ func (h *Handler) newProxy(raw json.RawMessage) Response {
 		res, err = h.Cache.EvaluateNewProxy(policy.NewProxyInput{
 			User: u, ProxyName: v.ProxyName, ProxyType: v.ProxyType, RemotePort: v.RemotePort,
 			Subdomain: v.SubDomain, CustomDomains: v.CustomDomains, AllowUsers: v.AllowUsers,
-			Group: v.Group, Now: now,
+			Group: v.Group, Now: now, NoHTTP: h.NoHTTP,
 		})
 	}
 	if err != nil {

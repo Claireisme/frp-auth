@@ -34,6 +34,7 @@ const usage = `frp-auth —— frps 多用户插件
   backup [-o 文件]                     备份数据库（运行中也可执行）
   restore <备份文件>                   恢复数据库（须先停止服务）
   healthcheck [--frps]                检查服务是否正常（Docker 健康检查用）
+  gencert --ip <IP> [--dir 目录]       IP 模式：生成管理面板自签证书并显示指纹
   version                             显示版本
 
 配置文件默认 ./frp-auth.toml，也可用环境变量 FRP_AUTH_CONFIG 指定；
@@ -83,6 +84,8 @@ func run(args []string, out io.Writer) error {
 		return cmdRestore(path, rest[1:], out)
 	case "healthcheck":
 		return cmdHealthcheck(path, rest[1:], out)
+	case "gencert":
+		return cmdGencert(rest[1:], out)
 	default:
 		fmt.Fprint(out, usage)
 		return fmt.Errorf("未知命令 %q", rest[0])

@@ -194,9 +194,35 @@ cmd_restore() {
 }
 
 latest_release() {
+	# 大陆服务器：镜像站的 latest.txt（工具箱网站同步 GitHub 最新发布时生成）
+	_mirror="$(env_get FRPAUTH_MIRROR)"
+	if [ -n "$_mirror" ]; then
+		curl -fsSL "$_mirror/latest.txt" | head -n 1 | tr -d ' \r'
+		return
+	fi
 	_repo="$(env_get FRPAUTH_REPO)"
 	[ -n "$_repo" ] || die "未知的发布仓库：请用 --version 或 --image 指定"
 	curl -fsSL "https://api.github.com/repos/$_repo/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1
+}
+
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'; }
+
+# 大陆服务器：从镜像站下载该版本的镜像离线包并导入（按发布的 SHA256SUMS 校验），不访问 Docker Hub / ghcr.io
+load_mirror_images() { # load_mirror_images <版本>
+	_mirror="$(env_get FRPAUTH_MIRROR)"
+	[ -n "$_mirror" ] && [ -n "$1" ] || return 0
+	case "$(uname -m)" in aarch64 | arm64) _arch=arm64 ;; *) _arch=amd64 ;; esac
+	_f="frp-auth-images-$_arch.tar.gz"
+	_dl="$(mktemp -d "${TMPDIR:-/tmp}/frpauth-images.XXXXXX")"
+	say "从镜像站下载 $1 的镜像离线包"
+	if curl -fsSL -o "$_dl/SHA256SUMS" "$_mirror/$1/SHA256SUMS" && curl -fsSL -o "$_dl/$_f" "$_mirror/$1/$_f" &&
+		[ "$(sha256_of "$_dl/$_f")" = "$(awk -v f="$_f" '$2 == f {print $1; exit}' "$_dl/SHA256SUMS")" ] &&
+		gzip -dc "$_dl/$_f" | docker load >/dev/null; then
+		rm -rf "$_dl"
+		return 0
+	fi
+	rm -rf "$_dl"
+	return 1
 }
 
 cmd_upgrade() {
@@ -233,7 +259,13 @@ cmd_upgrade() {
 	env_set FRP_AUTH_IMAGE "$_image"
 	env_set FRPS_VERSION "$_frps"
 
-	# 本机已有的镜像（版本号标签不可变）不再拉取
+	# 大陆服务器先从镜像站导入离线包；本机已有的镜像（版本号标签不可变）不再拉取
+	if ! docker image inspect "$_image" >/dev/null 2>&1 || ! docker image inspect "fatedier/frps:$_frps" >/dev/null 2>&1; then
+		if ! load_mirror_images "$_ver"; then
+			mv -f .env.rollback .env
+			die "从镜像站下载或校验镜像离线包失败，未做任何改动（备份：$_bk）"
+		fi
+	fi
 	_pull=""
 	docker image inspect "$_image" >/dev/null 2>&1 || _pull="frp-auth"
 	docker image inspect "fatedier/frps:$_frps" >/dev/null 2>&1 || _pull="$_pull frps"

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"frp-auth/internal/tlspin"
 )
 
 type Config struct {
@@ -32,6 +34,8 @@ type Config struct {
 	SecretKey    []byte         `toml:"-"`
 	AllowPortMin int            `toml:"-"`
 	AllowPortMax int            `toml:"-"`
+	// IP 模式：管理面板自签证书的指纹（install.pin_cert 非空时），写进家人端安装命令用于校验服务器
+	Pins *tlspin.Pins `toml:"-"`
 }
 
 type ServerConfig struct {
@@ -49,14 +53,16 @@ type SecurityConfig struct {
 }
 
 type FrpsConfig struct {
-	PublicAddr       string          `toml:"public_addr"`
-	BindPort         int             `toml:"bind_port"`
-	GlobalToken      string          `toml:"global_token"`
-	SubdomainHost    string          `toml:"subdomain_host"`
-	AllowPorts       string          `toml:"allow_ports"`
-	DefaultPortBlock int             `toml:"default_port_block"`
-	TLS              bool            `toml:"tls"`
-	Dashboard        DashboardConfig `toml:"dashboard"`
+	PublicAddr       string `toml:"public_addr"`
+	BindPort         int    `toml:"bind_port"`
+	GlobalToken      string `toml:"global_token"`
+	SubdomainHost    string `toml:"subdomain_host"`
+	AllowPorts       string `toml:"allow_ports"`
+	DefaultPortBlock int    `toml:"default_port_block"`
+	TLS              bool   `toml:"tls"`
+	// 是否提供 http / https 代理（需要域名）。IP 模式没有域名，设为 false：只允许 tcp / udp 等端口类代理
+	HTTPProxies bool            `toml:"http_proxies"`
+	Dashboard   DashboardConfig `toml:"dashboard"`
 }
 
 type DashboardConfig struct {
@@ -74,6 +80,8 @@ type InstallConfig struct {
 	FrpcVersion  string `toml:"frpc_version"`  // 安装的 frpc 版本，如 0.72.0
 	DownloadBase string `toml:"download_base"` // frp 发布包下载地址前缀，国内可换成镜像
 	DockerImage  string `toml:"docker_image"`  // NAS 用的 frpc 镜像（不含标签）
+	// 管理面板自签证书（PEM）的路径，IP 模式使用。设置后家人端安装命令会固定该证书的公钥
+	PinCert string `toml:"pin_cert"`
 }
 
 type CacheConfig struct {
@@ -87,7 +95,7 @@ func Default() *Config {
 		Server:   ServerConfig{PluginListen: "127.0.0.1:7200", AdminListen: "127.0.0.1:7300"},
 		Database: DatabaseConfig{Path: "./data/frp-auth.db", BackupDir: "./data/backup"},
 		Frps: FrpsConfig{
-			BindPort: 7000, AllowPorts: "10000-19999", DefaultPortBlock: 100, TLS: true,
+			BindPort: 7000, AllowPorts: "10000-19999", DefaultPortBlock: 100, TLS: true, HTTPProxies: true,
 			Dashboard: DashboardConfig{URL: "http://127.0.0.1:7500", User: "admin"},
 		},
 		Stats: StatsConfig{PollInterval: "60s"},
@@ -206,6 +214,18 @@ func (c *Config) finish() error {
 	}
 	if !imageRe.MatchString(c.Install.DockerImage) {
 		return fmt.Errorf("install.docker_image 无效: %q", c.Install.DockerImage)
+	}
+	c.Pins = nil
+	if c.Install.PinCert != "" {
+		b, err := os.ReadFile(c.Install.PinCert)
+		if err != nil {
+			return fmt.Errorf("install.pin_cert: %w", err)
+		}
+		p, err := tlspin.Compute(b)
+		if err != nil {
+			return fmt.Errorf("install.pin_cert: %w", err)
+		}
+		c.Pins = &p
 	}
 	return nil
 }

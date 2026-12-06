@@ -145,6 +145,8 @@ export interface Settings {
   frp_tested: string[]
   all_proxy_types: string[]
   default_types: string[]
+  http_proxies: boolean
+  fingerprint: string
 }
 
 export interface ServerInfo {
@@ -197,6 +199,9 @@ export interface InstallLink {
   expire_at: string
   frpc_version: string
   docker_image: string
+  // IP 模式：面板自签证书的公钥指纹（curl --pinnedpubkey）与证书 SHA-256 指纹
+  pin?: string
+  fingerprint?: string
 }
 
 export interface Page<T> {

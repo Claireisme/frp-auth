@@ -64,11 +64,17 @@ func (s *Server) handleCreateInstallLink(w http.ResponseWriter, r *http.Request)
 	id := u.ID
 	s.Store.InsertAudit(model.AuditLog{Time: now, Actor: actor, UserID: &id, Action: "install_link_create", IP: clientIP(r),
 		Detail: fmt.Sprintf(`{"platform":%q}`, b.Platform)})
-	ok(w, map[string]any{
+	resp := map[string]any{
 		"code": code, "path": "/i/" + code, "platform": b.Platform,
 		"expire_at": exp.UTC().Format(time.RFC3339), "frpc_version": s.Cfg.Install.FrpcVersion,
 		"docker_image": s.Cfg.Install.DockerImage,
-	})
+	}
+	// IP 模式：面板是自签证书，安装命令要带上公钥指纹（curl --pinnedpubkey）
+	if p := s.Cfg.Pins; p != nil {
+		resp["pin"] = p.PubKey
+		resp["fingerprint"] = p.Fingerprint()
+	}
+	ok(w, resp)
 }
 
 var installPage = template.Must(template.New("p").Parse(`<!doctype html>
@@ -133,8 +139,12 @@ func (s *Server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	out, err := installer.Build(l.Platform, installer.Params{User: u.Username, Version: s.Cfg.Install.FrpcVersion,
-		DownloadBase: s.Cfg.Install.DownloadBase, Config: cfg, Now: now})
+	params := installer.Params{User: u.Username, Version: s.Cfg.Install.FrpcVersion,
+		DownloadBase: s.Cfg.Install.DownloadBase, Config: cfg, Now: now}
+	if p := s.Cfg.Pins; p != nil {
+		params.PinPubKey, params.PinCertSHA256 = p.PubKey, p.CertSHA256
+	}
+	out, err := installer.Build(l.Platform, params)
 	if err != nil {
 		s.internalError(w, err)
 		return

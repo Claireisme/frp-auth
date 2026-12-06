@@ -1,0 +1,26 @@
+# Caddy 配置 —— IP 模式（由 install.sh --mode ip 部署为 Caddyfile）：服务器没有域名，
+# 管理面板用自签证书（certs/panel.crt，由 frp-auth gencert 生成）监听 PANEL_PORT；不提供 http 子域名。
+{
+	{$CADDY_GLOBAL_EXTRA}
+	# 不申请证书、不占用 80 端口
+	auto_https disable_redirects
+	# 用 IP 访问时浏览器 / curl 不发送 SNI，按服务器 IP 选择证书
+	default_sni {$PANEL_DOMAIN}
+}
+
+# 管理面板（家人的一次性安装链接 /i/... 也走这里）
+https://:{$PANEL_PORT} {
+	tls /certs/panel.crt /certs/panel.key
+	encode gzip
+	# 家人端安装时从这里下载 frpc（安装时缓存在本机 caddy/srv/frpc/）
+	handle_path /dl/frpc/* {
+		root * /srv/frpc
+		file_server
+	}
+	handle {
+		reverse_proxy 127.0.0.1:{$FRP_AUTH_ADMIN_PORT}
+	}
+}
+
+# 同一台服务器上的其他站点：每个站点一个 .caddy 文件放进 /opt/frp-auth/caddy/sites/，静态文件放进 caddy/srv/
+import /etc/caddy/sites/*.caddy

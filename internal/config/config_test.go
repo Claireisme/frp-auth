@@ -1,10 +1,14 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"frp-auth/internal/tlspin"
 )
 
 const validKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" // 32 字节
@@ -116,5 +120,44 @@ func TestInstallConfigValidation(t *testing.T) {
 		if err == nil && (strings.HasPrefix(cfg.Install.FrpcVersion, "v") || strings.HasSuffix(cfg.Install.DownloadBase, "/")) {
 			t.Fatalf("应规范化：%+v", cfg.Install)
 		}
+	}
+}
+
+func TestPinCertAndHTTPProxies(t *testing.T) {
+	t.Setenv("FRP_AUTH_SECURITY_SECRET_KEY", validKey)
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Pins != nil || !cfg.Frps.HTTPProxies {
+		t.Fatalf("默认应无指纹、提供 http 代理: %+v %v", cfg.Pins, cfg.Frps.HTTPProxies)
+	}
+
+	dir := t.TempDir()
+	certPEM, _, err := tlspin.Generate([]net.IP{net.ParseIP("203.0.113.7")}, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	crt := filepath.Join(dir, "panel.crt")
+	os.WriteFile(crt, certPEM, 0o644)
+	t.Setenv("FRP_AUTH_INSTALL_PIN_CERT", crt)
+	t.Setenv("FRP_AUTH_FRPS_HTTP_PROXIES", "false")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := tlspin.Compute(certPEM)
+	if cfg.Pins == nil || *cfg.Pins != want || cfg.Frps.HTTPProxies {
+		t.Fatalf("应读取证书指纹并关闭 http 代理: %+v", cfg.Pins)
+	}
+
+	t.Setenv("FRP_AUTH_INSTALL_PIN_CERT", filepath.Join(dir, "missing.crt"))
+	if _, err := Load(""); err == nil {
+		t.Fatal("证书不存在时应报错")
+	}
+	os.WriteFile(crt, []byte("garbage"), 0o644)
+	t.Setenv("FRP_AUTH_INSTALL_PIN_CERT", crt)
+	if _, err := Load(""); err == nil {
+		t.Fatal("证书内容无效时应报错")
 	}
 }

@@ -3,6 +3,9 @@
 #
 #   curl -fsSL https://github.com/__REPO__/releases/download/__VERSION__/install.sh | sh
 #
+# 大陆服务器无法访问 GitHub：用 --region cn --mirror <镜像站>，所有文件（部署文件、Docker 镜像、frpc）都从镜像站下载；
+# 没有备案域名时再加 --mode ip，用 IP + 端口访问（DECISIONS 第 58-61 条）。
+#
 # 也可以先下载、阅读后再执行：sh install.sh [参数]。全部参数见 sh install.sh --help。
 # 安装完成后用 frpauth 命令管理（status / logs / backup / upgrade ...）。
 set -eu
@@ -13,6 +16,10 @@ VERSION="__VERSION__"
 FRPS_VERSION_DEFAULT="v0.72.0"
 CADDY_VERSION_DEFAULT="2.8.4-alpine"
 FRPC_DOWNLOAD_BASE_DEFAULT="https://github.com/fatedier/frp/releases/download"
+# 家人设备的 frpc 安装包：随本版本发布、安装时缓存到本机（caddy/srv/frpc/），由管理面板提供下载
+FRPC_PLATFORMS="${FRPAUTH_FRPC_PLATFORMS:-linux_amd64 linux_arm64 linux_arm darwin_amd64 darwin_arm64 windows_amd64 windows_arm64}"
+# 测试用：未发布的脚本以此版本号从 --mirror 取文件
+[ -z "${FRPAUTH_TEST_VERSION:-}" ] || VERSION="$FRPAUTH_TEST_VERSION"
 
 say() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m注意：\033[0m %s\n' "$*" >&2; }
@@ -23,6 +30,12 @@ usage() {
 frp-auth 一键安装
 
 用法：sh install.sh [参数]（不带参数时逐项询问）
+
+  --region overseas|cn     服务器所在地区（默认 overseas）；cn 时所有文件从 --mirror 下载，不访问 GitHub
+  --mirror 地址            发布文件镜像（目录结构同 GitHub Release：<地址>/<版本>/<文件>），如 https://tools.example.com/dl/frp
+  --mode domain|ip         domain（默认）：用域名，自动 HTTPS；ip：没有域名（如未备案），用 IP + 端口访问
+  --public-ip IP           ip 模式：服务器公网 IP（默认自动检测）
+  --panel-port 端口        ip 模式：管理面板端口（默认 8443，自签证书）
 
   --domain 域名            主域名，如 example.com；自动推导 frp. / panel. / *.home.
   --frp-host 域名          frpc 连接用的域名（默认 frp.<主域名>）
@@ -53,9 +66,15 @@ EOF
 DOMAIN="" FRP_HOST="" PANEL_HOST="" SUB_HOST="" EMAIL="" PORTS="" TZ_ARG=""
 INSTALL_DIR="/opt/frp-auth" BIN_DIR="/usr/local/bin" IMAGE="" FRPS_VERSION="$FRPS_VERSION_DEFAULT"
 SOURCE="" ASSUME_YES=0 SKIP_DNS=0 SKIP_FW=0 TLS_INTERNAL=0
+REGION=overseas MIRROR="" MODE=domain PUBLIC_IP="" PANEL_PORT=8443 FINGERPRINT=""
 BIND_PORT=7000 VHOST_PORT=8080 DASHBOARD_PORT=7500 PLUGIN_PORT=7200 ADMIN_PORT=7300
 while [ $# -gt 0 ]; do
 	case "$1" in
+	--region) REGION="$2"; shift ;;
+	--mirror) MIRROR="$2"; shift ;;
+	--mode) MODE="$2"; shift ;;
+	--public-ip) PUBLIC_IP="$2"; shift ;;
+	--panel-port) PANEL_PORT="$2"; shift ;;
 	--domain) DOMAIN="$2"; shift ;;
 	--frp-host) FRP_HOST="$2"; shift ;;
 	--panel-host) PANEL_HOST="$2"; shift ;;
@@ -95,6 +114,21 @@ EOF
 	shift
 done
 
+case "$REGION" in overseas | cn) ;; *) die "--region 只能是 overseas 或 cn" ;; esac
+case "$MODE" in domain | ip) ;; *) die "--mode 只能是 domain 或 ip" ;; esac
+if [ -z "$MIRROR" ]; then
+	[ "$REGION" != cn ] || die "大陆服务器无法访问 GitHub：请用 --mirror 指定镜像站（工具箱网站给出的命令已包含）"
+	case "$REPO" in *__*) ;; *) MIRROR="https://github.com/$REPO/releases/download" ;; esac
+fi
+MIRROR="${MIRROR%/}"
+case "$MIRROR" in "" | http://* | https://* | file://*) ;; *) die "--mirror 必须是 http(s) 地址：$MIRROR" ;; esac
+# 有发布版本号时才能从镜像取文件（仓库中未发布的脚本用 --source / --image）
+HAVE_RELEASE=1
+case "$VERSION" in *__*) HAVE_RELEASE=0 ;; esac
+
+TMPD="$(mktemp -d "${TMPDIR:-/tmp}/frpauth-install.XXXXXX")"
+trap 'rm -rf "$TMPD"' EXIT INT TERM
+
 # ask 提示 默认值：从终端读一行（curl | sh 时标准输入是脚本本身，所以读 /dev/tty）
 ask() {
 	if [ "$ASSUME_YES" = 1 ]; then
@@ -120,6 +154,23 @@ need_root_cmd() {
 rand_alnum() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$1"; }
 
 # ---------- 1. 检查系统 ----------
+# 大陆服务器装 Docker：先用系统软件源（云厂商镜像一般已配置为国内源），缺 compose 插件时改用阿里云的 docker-ce 镜像
+install_docker_cn() {
+	if command -v apt-get >/dev/null 2>&1; then
+		apt-get update -qq || true
+		for pkgs in "docker.io docker-compose-v2" "docker.io docker-compose-plugin"; do
+			# shellcheck disable=SC2086
+			if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $pkgs >/dev/null 2>&1; then
+				systemctl enable --now docker >/dev/null 2>&1 || true
+				docker compose version >/dev/null 2>&1 && return 0
+			fi
+		done
+	fi
+	say "系统软件源没有 Docker Compose 插件，改用阿里云镜像安装 docker-ce"
+	curl -fsSL --max-time 60 https://get.docker.com -o "$TMPD/get-docker.sh" || die "无法下载 Docker 安装脚本：请参考云厂商文档手工安装 Docker 与 docker compose 插件"
+	sh "$TMPD/get-docker.sh" --mirror Aliyun
+}
+
 check_system() {
 	if [ "${FRPAUTH_SKIP_OS_CHECK:-0}" != 1 ]; then
 		[ "$(uname -s)" = Linux ] || die "只支持 Linux 服务器"
@@ -134,8 +185,13 @@ check_system() {
 	command -v curl >/dev/null 2>&1 || die "缺少 curl"
 	if ! command -v docker >/dev/null 2>&1; then
 		[ "$(uname -s)" = Linux ] || die "未安装 Docker"
-		confirm "未检测到 Docker，是否用官方脚本（get.docker.com）自动安装？" || die "请先安装 Docker 后重试"
-		curl -fsSL https://get.docker.com | sh
+		if [ "$REGION" = cn ]; then
+			confirm "未检测到 Docker，是否从系统软件源（不行再用阿里云镜像）自动安装？" || die "请先安装 Docker 后重试"
+			install_docker_cn
+		else
+			confirm "未检测到 Docker，是否用官方脚本（get.docker.com）自动安装？" || die "请先安装 Docker 后重试"
+			curl -fsSL https://get.docker.com | sh
+		fi
 		systemctl enable --now docker >/dev/null 2>&1 || true
 	fi
 	docker info >/dev/null 2>&1 || die "Docker 未运行（systemctl start docker）"
@@ -143,8 +199,9 @@ check_system() {
 	[ ! -f "$INSTALL_DIR/.env" ] || die "$INSTALL_DIR 已有安装：日常管理请用 frpauth；要重装请先 frpauth uninstall"
 }
 
-# 固定端口（80 / 443 由 Caddy 签证书使用，不可改）与可配置的服务端口
-service_ports() { echo "80 443 $BIND_PORT $VHOST_PORT $DASHBOARD_PORT $PLUGIN_PORT $ADMIN_PORT"; }
+# 对外端口（域名模式：80 / 443 由 Caddy 签证书使用，不可改；IP 模式：管理面板端口）与可配置的服务端口
+public_ports() { if [ "$MODE" = ip ]; then echo "$PANEL_PORT"; else echo "80 443"; fi; }
+service_ports() { echo "$(public_ports) $BIND_PORT $VHOST_PORT $DASHBOARD_PORT $PLUGIN_PORT $ADMIN_PORT"; }
 
 # 端口参数：必须是 1-65535 的数字，彼此不重复
 validate_ports() {
@@ -152,7 +209,7 @@ validate_ports() {
 	for p in $(service_ports); do
 		case "$p" in "" | *[!0-9]*) die "端口必须是数字：$p" ;; esac
 		[ "$p" -ge 1 ] && [ "$p" -le 65535 ] || die "端口超出范围：$p"
-		case "$_seen" in *" $p "*) die "端口 $p 被重复使用（80 / 443 固定给 Caddy）" ;; esac
+		case "$_seen" in *" $p "*) die "端口 $p 被重复使用（域名模式下 80 / 443 固定给 Caddy）" ;; esac
 		_seen="$_seen$p "
 	done
 }
@@ -169,7 +226,40 @@ check_ports() {
 }
 
 # ---------- 2. 三个问题 ----------
+is_ipv4() { echo "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
+
+detect_ip() {
+	for u in https://api.ipify.org https://ifconfig.me https://ip.3322.net https://4.ipw.cn; do
+		_ip="$(curl -4 -fsS --max-time 5 "$u" 2>/dev/null | tr -d ' \r\n' || true)"
+		if is_ipv4 "$_ip"; then
+			printf '%s' "$_ip"
+			return
+		fi
+	done
+}
+
+# IP 模式：没有域名，frpc 与管理面板都用公网 IP；不提供 http 子域名
+ask_ip_mode() {
+	[ -n "$PUBLIC_IP" ] || PUBLIC_IP="$(detect_ip)"
+	if [ "$ASSUME_YES" = 1 ]; then
+		[ -n "$PUBLIC_IP" ] || die "无法自动获取公网 IP：请用 --public-ip 指定"
+	else
+		PUBLIC_IP="$(ask '服务器公网 IP' "$PUBLIC_IP")"
+	fi
+	is_ipv4 "$PUBLIC_IP" || die "IP 格式不对：$PUBLIC_IP"
+	FRP_HOST="$PUBLIC_IP" PANEL_HOST="$PUBLIC_IP" SUB_HOST="" EMAIL=""
+}
+
 ask_questions() {
+	if [ "$MODE" = ip ]; then
+		ask_ip_mode
+	else
+		ask_domain_mode
+	fi
+	ask_ports_tz
+}
+
+ask_domain_mode() {
 	while [ -z "$DOMAIN" ]; do
 		[ "$ASSUME_YES" = 1 ] && die "请用 --domain 指定主域名"
 		DOMAIN="$(ask '主域名（如 example.com）' '')"
@@ -184,6 +274,9 @@ ask_questions() {
 		[ "$ASSUME_YES" = 1 ] && [ -z "$EMAIL" ] && die "请用 --email 指定证书邮箱"
 	done
 	echo "$EMAIL" | grep -Eq '^[^@ ]+@[^@ ]+\.[^@ ]+$' || die "邮箱格式不对：$EMAIL"
+}
+
+ask_ports_tz() {
 	[ -n "$PORTS" ] || PORTS="$(ask '分给家人的端口范围' '10000-19999')"
 	PORT_MIN="${PORTS%-*}" PORT_MAX="${PORTS#*-}"
 	case "$PORT_MIN$PORT_MAX" in *[!0-9]* | "") die "端口范围格式不对：$PORTS（如 10000-19999）" ;; esac
@@ -209,7 +302,7 @@ resolve() {
 }
 
 check_dns() {
-	[ "$SKIP_DNS" = 1 ] && return
+	[ "$SKIP_DNS" = 1 ] || [ "$MODE" = ip ] && return
 	_ip="$(curl -4 -fsS --max-time 5 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 5 https://ifconfig.me 2>/dev/null || true)"
 	if [ -z "$_ip" ]; then
 		warn "无法获取本机公网 IP，跳过 DNS 检查"
@@ -236,37 +329,110 @@ check_dns() {
 }
 
 # ---------- 4. 部署文件与 .env ----------
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'; }
+
+# fetch <发布文件名> <保存到>：从 $MIRROR/$VERSION/ 下载，并按发布的 SHA256SUMS 校验（镜像站内容须与发布完全一致）
+fetch() {
+	if [ ! -f "$TMPD/SHA256SUMS" ]; then
+		curl -fsSL --retry 3 --connect-timeout 15 -o "$TMPD/SHA256SUMS" "$MIRROR/$VERSION/SHA256SUMS" ||
+			die "无法从 $MIRROR/$VERSION/ 下载 SHA256SUMS（镜像地址或版本不对？）"
+	fi
+	_want="$(awk -v f="$1" '$2 == f || $2 == "*" f {print $1; exit}' "$TMPD/SHA256SUMS")"
+	[ -n "$_want" ] || { warn "发布中没有 $1"; return 1; }
+	curl -fL --retry 3 --connect-timeout 15 -sS -o "$2" "$MIRROR/$VERSION/$1" || { warn "下载 $1 失败"; return 1; }
+	[ "$(sha256_of "$2")" = "$_want" ] || die "$1 的 SHA256 与发布不一致（镜像内容被改动或下载不完整），已停止"
+}
+
 fetch_files() {
 	mkdir -p "$INSTALL_DIR"
 	if [ -z "$SOURCE" ] && [ -f "$(dirname "$0")/deploy/docker-compose.yml" ]; then
 		SOURCE="$(dirname "$0")/deploy"
 	fi
 	if [ -n "$SOURCE" ]; then
-		for f in docker-compose.yml frps.toml Caddyfile frpauth systemd/frp-auth-firewall.service; do
+		for f in docker-compose.yml frps.toml Caddyfile Caddyfile.ip frpauth systemd/frp-auth-firewall.service; do
 			[ -f "$SOURCE/$f" ] || die "$SOURCE 中缺少 $f"
 		done
-		cp "$SOURCE/docker-compose.yml" "$SOURCE/frps.toml" "$SOURCE/Caddyfile" "$INSTALL_DIR/"
+		cp "$SOURCE/docker-compose.yml" "$SOURCE/frps.toml" "$SOURCE/Caddyfile" "$SOURCE/Caddyfile.ip" "$INSTALL_DIR/"
 		cp "$SOURCE/frpauth" "$SOURCE/systemd/frp-auth-firewall.service" "$INSTALL_DIR/"
 		# 可选的本机调整（如改网络），frpauth 会一并加载
 		[ ! -f "$SOURCE/docker-compose.override.yml" ] || cp "$SOURCE/docker-compose.override.yml" "$INSTALL_DIR/"
-		return
+	else
+		[ "$HAVE_RELEASE" = 1 ] && [ -n "$MIRROR" ] || die "这是仓库中的未发布脚本：请用 --source deploy 指定部署文件目录，或下载 Release 中的 install.sh"
+		say "下载部署文件（$MIRROR/$VERSION/）"
+		fetch frp-auth-deploy.tar.gz "$TMPD/deploy.tar.gz" || die "下载部署文件失败"
+		tar -xzf "$TMPD/deploy.tar.gz" -C "$INSTALL_DIR" || die "解压部署文件失败"
+		mv -f "$INSTALL_DIR/systemd/frp-auth-firewall.service" "$INSTALL_DIR/" && rm -rf "$INSTALL_DIR/systemd"
 	fi
-	case "$REPO$VERSION" in *__*) die "这是仓库中的未发布脚本：请用 --source deploy 指定部署文件目录，或下载 Release 中的 install.sh" ;; esac
-	_url="https://github.com/$REPO/releases/download/$VERSION/frp-auth-deploy.tar.gz"
-	say "下载部署文件 $_url"
-	curl -fsSL "$_url" | tar -xz -C "$INSTALL_DIR" || die "下载部署文件失败"
-	mv -f "$INSTALL_DIR/systemd/frp-auth-firewall.service" "$INSTALL_DIR/" && rm -rf "$INSTALL_DIR/systemd"
+	# IP 模式使用另一份 Caddy 配置（自签证书、不申请证书）
+	if [ "$MODE" = ip ]; then
+		[ -f "$INSTALL_DIR/Caddyfile.ip" ] || die "部署文件中缺少 Caddyfile.ip（这个版本不支持 IP 模式）"
+		mv -f "$INSTALL_DIR/Caddyfile.ip" "$INSTALL_DIR/Caddyfile"
+	else
+		rm -f "$INSTALL_DIR/Caddyfile.ip"
+	fi
 }
 
-write_env() {
+# 大陆服务器：Docker 镜像从镜像站下载离线包（docker save 导出）后导入，不访问 Docker Hub / ghcr.io
+load_images() {
+	[ "$REGION" = cn ] || return 0
+	case "$(uname -m)" in aarch64 | arm64) _arch=arm64 ;; *) _arch=amd64 ;; esac
+	say "下载 Docker 镜像离线包（$_arch，约 60MB）"
+	fetch "frp-auth-images-$_arch.tar.gz" "$TMPD/images.tar.gz" || die "下载镜像离线包失败"
+	gzip -dc "$TMPD/images.tar.gz" | docker load >/dev/null || die "导入镜像失败"
+	rm -f "$TMPD/images.tar.gz"
+	say "已导入镜像"
+}
+
+# 家人设备的 frpc 安装包缓存到本机，由管理面板 /dl/frpc/ 提供下载（家人设备不需要访问 GitHub）。
+# 只缓存本版本发布的 frpc（与默认 frps 版本一致）；失败时退回从 GitHub 下载。
+cache_frpc() {
+	FRPC_BASE="$FRPC_DOWNLOAD_BASE_DEFAULT"
+	if [ "$HAVE_RELEASE" != 1 ] || [ -z "$MIRROR" ] || [ "$FRPS_VERSION" != "$FRPS_VERSION_DEFAULT" ]; then
+		[ "$REGION" != cn ] || warn "未缓存 frpc：家人设备将从 GitHub 下载 frpc，大陆网络可能失败"
+		return 0
+	fi
+	_v="${FRPS_VERSION#v}"
+	_dir="$INSTALL_DIR/caddy/srv/frpc/v$_v"
+	mkdir -p "$_dir"
+	say "缓存家人设备用的 frpc $_v（$(echo $FRPC_PLATFORMS | wc -w | tr -d ' ') 个平台）"
+	for p in $FRPC_PLATFORMS; do
+		case "$p" in windows_*) _f="frp_${_v}_$p.zip" ;; *) _f="frp_${_v}_$p.tar.gz" ;; esac
+		if ! fetch "$_f" "$_dir/$_f"; then
+			rm -rf "$INSTALL_DIR/caddy/srv/frpc"
+			warn "缓存 frpc 失败：家人设备将从 GitHub 下载 frpc"
+			return 0
+		fi
+	done
+	chmod -R a+rX "$INSTALL_DIR/caddy/srv/frpc"
+	if [ "$MODE" = ip ]; then FRPC_BASE="https://$PANEL_HOST:$PANEL_PORT/dl/frpc"; else FRPC_BASE="https://$PANEL_HOST/dl/frpc"; fi
+}
+
+# IP 模式：生成管理面板自签证书（已有则沿用），显示指纹
+gen_cert() {
+	[ "$MODE" = ip ] || return 0
+	(umask 022 && mkdir -p "$INSTALL_DIR/certs")
+	_out="$(docker run --rm --user 0 --network none -v "$INSTALL_DIR/certs:/certs" --entrypoint /frp-auth "$IMAGE" \
+		gencert --ip "$PUBLIC_IP" --dir /certs)" || die "生成自签证书失败"
+	FINGERPRINT="$(printf '%s\n' "$_out" | sed -n 's/^sha256=//p')"
+	[ -n "$FINGERPRINT" ] || die "生成自签证书失败：$_out"
+}
+
+resolve_image() {
 	if [ -z "$IMAGE" ]; then
 		case "$REPO$VERSION" in *__*) die "请用 --image 指定 frp-auth 镜像" ;; esac
 		IMAGE="ghcr.io/$(printf '%s' "$REPO" | tr 'A-Z' 'a-z'):$VERSION"
 	fi
+}
+
+write_env() {
 	_extra=""
 	[ "$TLS_INTERNAL" = 1 ] && _extra="local_certs"
 	_repo="$REPO"
 	case "$_repo" in *__*) _repo="" ;; esac
+	_mirror=""
+	[ "$REGION" != cn ] || _mirror="$MIRROR"
+	_pin="" _http=true _panel_port=443
+	if [ "$MODE" = ip ]; then _pin=/certs/panel.crt _http=false _panel_port="$PANEL_PORT"; fi
 	(
 		umask 077
 		cat >"$INSTALL_DIR/.env" <<EOF
@@ -274,6 +440,8 @@ write_env() {
 # 镜像与版本：升级请用 frpauth upgrade，会自动备份并在失败时回退
 FRP_AUTH_IMAGE=$IMAGE
 FRPAUTH_REPO=$_repo
+# 大陆服务器：升级时从这个镜像站下载（目录结构同 GitHub Release），为空则用 GitHub
+FRPAUTH_MIRROR=$_mirror
 FRPS_VERSION=$FRPS_VERSION
 CADDY_VERSION=$CADDY_VERSION_DEFAULT
 
@@ -286,6 +454,11 @@ FRP_PORT_MIN=$PORT_MIN
 FRP_PORT_MAX=$PORT_MAX
 ACME_EMAIL=$EMAIL
 CADDY_GLOBAL_EXTRA=$_extra
+# IP 模式（没有域名）：管理面板端口与自签证书；不提供 http 子域名代理
+FRPAUTH_MODE=$MODE
+PANEL_PORT=$_panel_port
+FRP_AUTH_PIN_CERT=$_pin
+FRP_HTTP_PROXIES=$_http
 
 # 端口：FRP_BIND_PORT 对公网开放；其余只在本机使用（网页转发端口由防火墙挡住）。修改后执行 frpauth restart
 FRP_BIND_PORT=$BIND_PORT
@@ -296,7 +469,7 @@ FRP_AUTH_ADMIN_PORT=$ADMIN_PORT
 
 # 家人一键安装 frpc 时下载的版本与地址（国内可换成镜像）
 FRPC_VERSION=${FRPS_VERSION#v}
-FRPC_DOWNLOAD_BASE=$FRPC_DOWNLOAD_BASE_DEFAULT
+FRPC_DOWNLOAD_BASE=$FRPC_BASE
 
 # 密钥：FRP_AUTH_SECRET_KEY 用于加密用户 token，丢失后无法恢复，请随 frpauth backup 一起备份
 FRP_GLOBAL_TOKEN=$(rand_alnum 32)
@@ -331,18 +504,17 @@ setup_firewall() {
 		return
 	fi
 	if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
-		if confirm "检测到 ufw，是否自动放行 $BIND_PORT、80、443 与 $PORT_MIN-$PORT_MAX，并挡住 $VHOST_PORT？"; then
+		if confirm "检测到 ufw，是否自动放行 $BIND_PORT、$(public_ports) 与 $PORT_MIN-$PORT_MAX，并挡住 $VHOST_PORT？"; then
 			ufw allow "$BIND_PORT/tcp" >/dev/null
-			ufw allow 80/tcp >/dev/null
-			ufw allow 443/tcp >/dev/null
+			for p in $(public_ports); do ufw allow "$p/tcp" >/dev/null; done
 			ufw allow "$PORT_MIN:$PORT_MAX/tcp" >/dev/null
 			ufw allow "$PORT_MIN:$PORT_MAX/udp" >/dev/null
 			ufw deny "$VHOST_PORT/tcp" >/dev/null
 			say "ufw 已配置"
 		fi
 	elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-		if confirm "检测到 firewalld，是否自动放行 $BIND_PORT、80、443 与 $PORT_MIN-$PORT_MAX？"; then
-			for p in "$BIND_PORT/tcp" 80/tcp 443/tcp "$PORT_MIN-$PORT_MAX/tcp" "$PORT_MIN-$PORT_MAX/udp"; do
+		if confirm "检测到 firewalld，是否自动放行 $BIND_PORT、$(public_ports) 与 $PORT_MIN-$PORT_MAX？"; then
+			for p in "$BIND_PORT/tcp" $(public_ports | sed 's|\([0-9]*\)|\1/tcp|g') "$PORT_MIN-$PORT_MAX/tcp" "$PORT_MIN-$PORT_MAX/udp"; do
 				firewall-cmd --permanent --add-port="$p" >/dev/null
 			done
 			firewall-cmd --reload >/dev/null
@@ -361,19 +533,39 @@ setup_firewall() {
 	rm -f "$INSTALL_DIR/frp-auth-firewall.service"
 }
 
+cert_note() {
+	[ -n "$FINGERPRINT" ] || return 0
+	cat <<EOF
+
+ 面板使用自签证书，浏览器会提示「不安全」。请核对证书的 SHA-256 指纹与下面一致后继续访问：
+   $FINGERPRINT
+ （面板「设置」页也会显示。家人端的安装命令会自动校验这张证书。）
+EOF
+}
+
 main() {
 	case "$VERSION" in *__*) say "frp-auth 安装（未发布的开发版，使用本地部署文件）" ;; *) say "frp-auth 安装（版本 $VERSION）" ;; esac
 	check_system
 	check_ports
 	ask_questions
+	resolve_image
+	if [ "$MODE" = ip ]; then PANEL_URL="https://$PANEL_HOST:$PANEL_PORT"; else PANEL_URL="https://$PANEL_HOST"; fi
 	echo
 	echo "  frpc 连接地址：$FRP_HOST:$BIND_PORT"
-	echo "  管理面板：    https://$PANEL_HOST"
-	echo "  http 子域名： *.$SUB_HOST"
+	echo "  管理面板：    $PANEL_URL"
+	if [ "$MODE" = ip ]; then
+		echo "  模式：        IP 模式（自签证书；只提供 tcp / udp 端口转发，没有 http 子域名）"
+	else
+		echo "  http 子域名： *.$SUB_HOST"
+	fi
+	[ "$REGION" != cn ] || echo "  下载来源：    $MIRROR（不访问 GitHub / Docker Hub）"
 	echo "  端口范围：    $PORT_MIN-$PORT_MAX，时区 $TZ_ARG，安装到 $INSTALL_DIR"
 	confirm "确认安装？" || die "已取消"
 	check_dns
 	fetch_files
+	load_images
+	cache_frpc
+	gen_cert
 	write_env
 	install_frpauth
 	setup_firewall
@@ -385,11 +577,11 @@ main() {
 ========================================================
  安装完成
 
- 管理面板：https://$PANEL_HOST
+ 管理面板：$PANEL_URL
  一次性设置码：${_code:-（执行 frpauth setup-code 查看）}（24 小时内有效）
-
+$(cert_note)
  请在云服务商的安全组 / 防火墙放行：
-   TCP $BIND_PORT、80、443
+   TCP $BIND_PORT、$(public_ports | sed 's/ /、/g')
    TCP + UDP $PORT_MIN-$PORT_MAX
  不要放行 $VHOST_PORT、$PLUGIN_PORT、$ADMIN_PORT、$DASHBOARD_PORT。
 

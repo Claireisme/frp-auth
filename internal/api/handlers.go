@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"frp-auth/internal/config"
 	"frp-auth/internal/frpsapi"
 	"frp-auth/internal/model"
 	"frp-auth/internal/policy"
@@ -144,7 +145,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		"version":            s.Version,
 		"frp_tested":         frpsapi.TestedVersions,
 		"all_proxy_types":    model.AllProxyTypes,
-		"default_types":      model.DefaultAllowedTypes,
+		"default_types":      model.DefaultTypes(c.Frps.HTTPProxies),
+		"http_proxies":       c.Frps.HTTPProxies,
+		"fingerprint":        fingerprint(c),
 	})
 }
 
@@ -616,4 +619,12 @@ func (s *Server) handleListLogs(w http.ResponseWriter, r *http.Request) {
 		items = append(items, j)
 	}
 	ok(w, list{Items: items, Total: total})
+}
+
+// fingerprint 返回 IP 模式下管理面板自签证书的 SHA-256 指纹（AB:CD:...），域名模式为空。
+func fingerprint(c *config.Config) string {
+	if c.Pins == nil {
+		return ""
+	}
+	return c.Pins.Fingerprint()
 }

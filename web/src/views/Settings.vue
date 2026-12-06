@@ -28,7 +28,14 @@
       <template #header>服务器设置（只读，修改请编辑 frp-auth.toml 后重启）</template>
       <el-descriptions :column="1" border>
         <el-descriptions-item label="公网地址"><span class="mono">{{ settings.public_addr }}:{{ settings.bind_port }}</span></el-descriptions-item>
-        <el-descriptions-item label="子域名后缀"><span class="mono">{{ settings.subdomain_host || '未配置' }}</span></el-descriptions-item>
+        <el-descriptions-item label="子域名后缀">
+          <span v-if="settings.http_proxies" class="mono">{{ settings.subdomain_host || '未配置' }}</span>
+          <span v-else>IP 模式：没有域名，只提供 tcp / udp 等端口类代理</span>
+        </el-descriptions-item>
+        <el-descriptions-item v-if="settings.fingerprint" label="面板证书指纹">
+          <span class="mono fp">{{ settings.fingerprint }}</span>
+          <div class="muted">自签证书（SHA-256）。浏览器提示不安全时，核对与此一致即可继续访问。</div>
+        </el-descriptions-item>
         <el-descriptions-item label="可分配端口"><span class="mono">{{ settings.allow_ports }}</span>（每用户默认 {{ settings.default_port_block }} 个）</el-descriptions-item>
         <el-descriptions-item label="frpc 连接 TLS">{{ settings.tls ? '开启' : '关闭' }}</el-descriptions-item>
         <el-descriptions-item label="时区">{{ settings.timezone }}</el-descriptions-item>
@@ -84,6 +91,9 @@ onMounted(loadSettings)
 </script>
 
 <style scoped>
+.fp {
+  word-break: break-all;
+}
 .gap {
   margin-bottom: var(--app-gap);
 }

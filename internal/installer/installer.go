@@ -68,6 +68,9 @@ type Params struct {
 	DownloadBase string
 	Config       []byte // 渲染好的 frpc.toml
 	Now          time.Time
+	// IP 模式：DownloadBase 是本服务器的自签 HTTPS 地址，下载时按证书指纹校验（DECISIONS 第 59 条）
+	PinPubKey     string // curl --pinnedpubkey 格式 sha256//<base64>
+	PinCertSHA256 string // 证书 SHA-256（64 位大写十六进制），Windows 校验用
 }
 
 // Output 是 /i/:code 的响应内容。
@@ -106,7 +109,7 @@ func Script(p Params) ([]byte, error) {
 	}
 	var buf bytes.Buffer
 	err = shTmpl.Execute(&buf, map[string]any{
-		"User": p.User, "Version": p.Version, "DownloadBase": p.DownloadBase,
+		"User": p.User, "Version": p.Version, "DownloadBase": p.DownloadBase, "PinPubKey": p.PinPubKey,
 		"Config": strings.TrimRight(string(p.Config), "\n"), "EOF": eof,
 	})
 	return buf.Bytes(), err
@@ -132,7 +135,7 @@ func delimiter(config []byte) (string, error) {
 func WindowsZip(p Params) ([]byte, error) {
 	var ps1 bytes.Buffer
 	ps1.WriteString("\xef\xbb\xbf") // Windows PowerShell 5.1 需要 BOM 才按 UTF-8 读取中文
-	if err := ps1Tmpl.Execute(&ps1, map[string]any{"User": p.User, "Version": p.Version, "DownloadBase": p.DownloadBase}); err != nil {
+	if err := ps1Tmpl.Execute(&ps1, map[string]any{"User": p.User, "Version": p.Version, "DownloadBase": p.DownloadBase, "PinCertSHA256": p.PinCertSHA256}); err != nil {
 		return nil, err
 	}
 	readme := "双击 install.bat，按提示允许管理员权限即可完成安装。\r\n" +

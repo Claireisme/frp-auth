@@ -14,6 +14,14 @@ const (
 // DefaultAllowedTypes 是新用户默认可用的代理类型（xtcp、https 默认不开放，见 SPEC 1.1.1）。
 var DefaultAllowedTypes = []string{"tcp", "udp", "http"}
 
+// DefaultTypes 是新用户默认可用的代理类型；服务器不提供 http 代理（IP 模式）时去掉 http。
+func DefaultTypes(httpProxies bool) []string {
+	if httpProxies {
+		return DefaultAllowedTypes
+	}
+	return []string{"tcp", "udp"}
+}
+
 // AllProxyTypes 是 frp v0.72.0 支持的全部代理类型。
 var AllProxyTypes = []string{"tcp", "udp", "http", "https", "tcpmux", "stcp", "sudp", "xtcp"}
 

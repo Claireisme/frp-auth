@@ -23,6 +23,10 @@
           <code class="cmd">{{ url }}</code>
           <el-button :icon="CopyDocument" @click="copy(url)">复制</el-button>
         </div>
+        <p v-if="link.pin" class="muted">
+          本服务器使用自签证书，浏览器会提示“不安全”：请对方核对证书 SHA-256 指纹是
+          <span class="mono">{{ link.fingerprint }}</span> 后选择继续访问。安装包下载 frpc 时会自动校验这张证书。
+        </p>
         <p class="muted">部分杀毒软件会误报 frpc，如被拦截需要允许后重新运行 install.bat。</p>
       </template>
       <template v-else>
@@ -53,12 +57,14 @@ const url = computed(() => (link.value ? `${location.origin}${link.value.path}` 
 const command = computed(() => {
   const l = link.value
   if (!l) return ''
+  // IP 模式：自签证书，用 -k 跳过 CA 校验，同时用公钥指纹确认连到的是本服务器
+  const curl = l.pin ? `curl -fsSLk --pinnedpubkey '${l.pin}'` : 'curl -fsSL'
   if (l.platform === 'docker') {
-    return `mkdir -p frpc && curl -fsSL '${url.value}' -o frpc/frpc.toml && chmod 600 frpc/frpc.toml && ` +
+    return `mkdir -p frpc && ${curl} '${url.value}' -o frpc/frpc.toml && chmod 600 frpc/frpc.toml && ` +
       `docker run -d --name frpc --restart unless-stopped --network host -v "$PWD/frpc/frpc.toml:/etc/frp/frpc.toml:ro" ` +
       `${l.docker_image}:v${l.frpc_version} -c /etc/frp/frpc.toml`
   }
-  return `curl -fsSL '${url.value}' | sh`
+  return `${curl} '${url.value}' | sh`
 })
 
 async function create() {

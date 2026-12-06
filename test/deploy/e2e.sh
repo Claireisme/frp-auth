@@ -2,6 +2,7 @@
 # 部署端到端测试（make e2e）：用 install.sh 真实安装整套服务，再逐项验证 M4 验收项：
 #   安装上线、家人 tcp / https 访问、frpauth status / backup / restore / upgrade（含失败自动回退）/
 #   reset-password / uninstall。全部服务端口都用非默认值，验证端口可配置。
+# 最后按 M5 重装为大陆 IP 模式：从本地镜像站（file://）取镜像离线包与 frpc，自签证书、公钥指纹校验、只有 tcp。
 #
 # 与生产唯一的差别：本机的 host 网络可能有端口被占用，所以三个服务改为共享一个专用容器的网络命名空间
 # （docker-compose.override.yml），等价于一台独立的“服务器”；证书用 Caddy 自签（--tls-internal）。
@@ -30,7 +31,10 @@ step() { printf '\n\033[1;34m### %s\033[0m\n' "$*"; }
 ok() { printf '\033[1;32m  ✓ %s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31m  ✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
-probe() { docker run --rm --network "container:$HOSTC" -e PROBE_PASSWORD -e PROBE_LOCAL_PORT -v "$WORK/probe:/probe:ro" busybox:1.37 /probe "$@"; }
+probe() {
+	docker run --rm --network "container:$HOSTC" -e PROBE_PASSWORD -e PROBE_LOCAL_PORT -e PROBE_PANEL -e PROBE_PIN \
+		-v "$WORK/probe:/probe:ro" busybox:1.37 /probe "$@"
+}
 frpauth() { "$WORK/bin/frpauth" "$@"; }
 
 cleanup() {
@@ -187,5 +191,79 @@ frpauth uninstall >"$WORK/uninstall.log" 2>&1 || { cat "$WORK/uninstall.log"; fa
 [ -z "$(docker compose --project-directory "$WORK/opt" -f "$WORK/opt/docker-compose.yml" ps -q 2>/dev/null)" ] && ok "容器已移除" || fail "容器仍在"
 [ -f "$WORK/opt/data/frp-auth.db" ] && [ -f "$WORK/opt/.env" ] && ok "数据与 .env 保留" || fail "数据被删除"
 [ ! -e "$WORK/bin/frpauth" ] && ok "frpauth 命令已移除" || fail "frpauth 命令仍在"
+
+step "9. 大陆 IP 模式：从镜像站安装（离线镜像包、本机 frpc 缓存、自签证书）"
+rm -rf "$WORK/opt"
+FRPS_DEFAULT="$(sed -n 's/^FRPS_VERSION_DEFAULT="\(.*\)"/\1/p' "$ROOT/install.sh")"
+CADDY_VERSION="$(sed -n 's/^CADDY_VERSION_DEFAULT="\(.*\)"/\1/p' "$ROOT/install.sh")"
+PANEL_PORT=8444
+# 本地镜像站，目录结构同 GitHub Release：<镜像>/<版本>/<文件> + SHA256SUMS
+MIR="$WORK/mirror/e2e"
+mkdir -p "$MIR"
+# frp-auth:e2e-ip 只存在于离线包里：安装能用上它，说明离线包确实被导入了
+docker tag frp-auth:e2e frp-auth:e2e-ip
+docker save frp-auth:e2e-ip "fatedier/frps:$FRPS_VERSION" "caddy:$CADDY_VERSION" | gzip >"$MIR/frp-auth-images-$ARCH.tar.gz"
+docker rmi frp-auth:e2e-ip >/dev/null
+sh "$ROOT/scripts/frpc-bundle.sh" "$FRPS_VERSION" "$MIR" "linux_$ARCH" >/dev/null
+(cd "$MIR" && sha256sum -- * >SHA256SUMS)
+ok "镜像站：镜像离线包（$ARCH）、frpc 安装包、SHA256SUMS"
+
+# shellcheck disable=SC2086
+install_ip() { FRPAUTH_TEST_VERSION=e2e FRPAUTH_FRPC_PLATFORMS="linux_$ARCH" FRPAUTH_SKIP_OS_CHECK=1 sh "$ROOT/install.sh" --yes \
+	--region cn --mirror "file://$1" --mode ip --public-ip 127.0.0.1 --panel-port "$PANEL_PORT" --timezone Asia/Shanghai \
+	--dir "$WORK/opt" --bin-dir "$WORK/bin" --image frp-auth:e2e-ip --frps-version "$FRPS_VERSION" \
+	--source "$WORK/src" --skip-firewall --ports 20000-20999 $PORT_FLAGS; }
+
+# 镜像站内容被改动（与 SHA256SUMS 不符）时必须停止
+cp -R "$WORK/mirror" "$WORK/mirror-bad"
+printf 'x' >>"$WORK/mirror-bad/e2e/frp-auth-images-$ARCH.tar.gz"
+install_ip "$WORK/mirror-bad" >"$WORK/bad.log" 2>&1 && fail "镜像内容被改动时应拒绝安装"
+grep -q "SHA256 与发布不一致" "$WORK/bad.log" && ok "镜像内容与 SHA256SUMS 不符时拒绝安装" || { cat "$WORK/bad.log"; fail "校验失败提示不符"; }
+[ ! -e "$WORK/opt/.env" ] || fail "校验失败时不应写入 .env"
+rm -rf "$WORK/opt"
+docker image inspect frp-auth:e2e-ip >/dev/null 2>&1 && fail "校验失败时不应导入镜像"
+
+install_ip "$WORK/mirror" >"$WORK/install-ip.log" 2>&1 || { cat "$WORK/install-ip.log"; fail "IP 模式安装失败"; }
+grep -q "已导入镜像" "$WORK/install-ip.log" && docker image inspect frp-auth:e2e-ip >/dev/null 2>&1 &&
+	ok "从镜像站导入了离线镜像包" || fail "没有导入离线镜像包"
+FP="$(sed -n 's/^ *\(\([0-9A-F]\{2\}:\)\{31\}[0-9A-F]\{2\}\)$/\1/p' "$WORK/install-ip.log")"
+[ -n "$FP" ] && ok "安装结束时显示了证书指纹" || { cat "$WORK/install-ip.log"; fail "没有显示证书指纹"; }
+env_is() { grep -qx "$1" "$WORK/opt/.env" || fail ".env 中没有 $1"; }
+env_is FRPAUTH_MODE=ip
+env_is FRP_HTTP_PROXIES=false
+env_is "FRPAUTH_MIRROR=file://$WORK/mirror"
+env_is "FRP_DOMAIN=127.0.0.1"
+ok ".env：IP 模式、不提供 http 代理、记录了镜像站"
+if [ "$FRPS_VERSION" = "$FRPS_DEFAULT" ]; then
+	env_is "FRPC_DOWNLOAD_BASE=https://127.0.0.1:$PANEL_PORT/dl/frpc"
+	ok "家人设备从本机面板下载 frpc"
+fi
+
+LISTEN="$(docker run --rm --network "container:$HOSTC" busybox:1.37 netstat -ltn)"
+echo "$LISTEN" | grep -q ":$PANEL_PORT " || { echo "$LISTEN"; fail "面板端口 $PANEL_PORT 没有监听"; }
+for p in 80 443; do
+	echo "$LISTEN" | grep -q ":$p " && fail "IP 模式不应监听 $p"
+done
+ok "面板监听 $PANEL_PORT，80 / 443 未占用"
+
+PROBE_PANEL="https://127.0.0.1:$PANEL_PORT"
+PROBE_PIN="$(docker run --rm -v "$WORK/opt/certs:/certs:ro" --entrypoint /frp-auth frp-auth:e2e-ip gencert --dir /certs | sed -n 's/^pubkey=//p')"
+export PROBE_PANEL PROBE_PIN
+probe get "$PROBE_PANEL/" >/dev/null || fail "按公钥指纹访问面板失败"
+(PROBE_PIN="sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" && export PROBE_PIN && probe get "$PROBE_PANEL/") >"$WORK/pin.log" 2>&1 &&
+	fail "公钥指纹不符时竟然连上了面板"
+grep -q "指纹不符" "$WORK/pin.log" && ok "面板证书与指纹一致；指纹不符的连接被拒绝" || { cat "$WORK/pin.log"; fail "指纹校验提示不符"; }
+probe setup "$(frpauth setup-code)" || fail "IP 模式初始设置失败"
+ok "按公钥指纹连接面板，完成初始设置"
+probe adduser alice web >"$WORK/cfg/frpc.toml" 2>"$WORK/alice.port"
+PORT="$(sed -n 's/^port=//p' "$WORK/alice.port")"
+grep -qx 'serverAddr = "127.0.0.1"' "$WORK/cfg/frpc.toml" && ok "家人配置的 serverAddr 是服务器 IP" || fail "serverAddr 不是 IP"
+if [ "$FRPS_VERSION" = "$FRPS_DEFAULT" ]; then
+	probe ipmode "${FRPS_VERSION#v}" "$ARCH" >/dev/null || fail "IP 模式检查失败"
+	ok "设置页显示指纹、默认只有 tcp/udp；安装脚本按指纹从本机下载 frpc，安装包可下载"
+fi
+start_frpc
+wait_ok "IP 模式 tcp 代理可访问（127.0.0.1:$PORT）" probe get "http://127.0.0.1:$PORT/healthz"
+wait_ok "http 代理被拒绝并提示用 tcp" sh -c "docker logs frpauth-e2e-frpc 2>&1 | grep -q 'IP mode'"
 
 printf '\n\033[1;32m部署端到端测试全部通过\033[0m\n'

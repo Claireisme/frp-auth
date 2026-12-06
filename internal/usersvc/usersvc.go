@@ -80,7 +80,7 @@ func (s *Service) validate(p *Params) error {
 		return invalid("状态只能是 active 或 disabled")
 	}
 	if len(p.AllowedTypes) == 0 {
-		p.AllowedTypes = model.DefaultAllowedTypes
+		p.AllowedTypes = model.DefaultTypes(s.Cfg.Frps.HTTPProxies)
 	}
 	if err := policy.ValidateTypes(p.AllowedTypes); err != nil {
 		return invalid("%v", err)

@@ -5,6 +5,8 @@ set -eu
 
 FRP_VERSION="{{.Version}}"
 DOWNLOAD_BASE="{{.DownloadBase}}"
+# 非空时下载地址是服务器的自签证书，按公钥指纹校验（只能用 curl）
+PIN="{{.PinPubKey}}"
 
 say() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m错误：\033[0m %s\n' "$*" >&2; exit 1; }
@@ -35,7 +37,11 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 PKG="frp_${FRP_VERSION}_${OS}_${ARCH}"
 URL="$DOWNLOAD_BASE/v$FRP_VERSION/$PKG.tar.gz"
 say "下载 frpc $FRP_VERSION（$OS/$ARCH）"
-if command -v curl >/dev/null 2>&1; then
+if [ -n "$PIN" ]; then
+	command -v curl >/dev/null 2>&1 || die "需要 curl"
+	curl -fL --retry 3 --connect-timeout 15 -k --pinnedpubkey "$PIN" -o "$TMP/frp.tar.gz" "$URL" ||
+		die "下载失败：$URL（如提示 pinned public key，说明连接到的不是你的服务器）"
+elif command -v curl >/dev/null 2>&1; then
 	curl -fL --retry 3 --connect-timeout 15 -o "$TMP/frp.tar.gz" "$URL" || die "下载失败：$URL"
 elif command -v wget >/dev/null 2>&1; then
 	wget -q -T 30 -O "$TMP/frp.tar.gz" "$URL" || die "下载失败：$URL"

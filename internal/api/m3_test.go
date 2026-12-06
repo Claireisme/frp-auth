@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"frp-auth/internal/store"
+	"frp-auth/internal/tlspin"
 )
 
 type userRef struct {
@@ -234,5 +235,34 @@ func TestInstallLinks(t *testing.T) {
 	}
 	if used != 2 {
 		t.Fatalf("应有 2 条使用记录，实际 %d", used)
+	}
+}
+
+// IP 模式：安装链接响应带公钥指纹，下发的脚本按指纹下载；设置页显示证书指纹，默认类型不含 http
+func TestInstallLinksIPMode(t *testing.T) {
+	h := newHarness(t, nil)
+	h.server.Cfg.Pins = &tlspin.Pins{PubKey: "sha256//pin=", CertSHA256: strings.Repeat("0A", 32)}
+	h.server.Cfg.Frps.HTTPProxies = false
+	c := h.loggedIn()
+	var st struct {
+		DefaultTypes []string `json:"default_types"`
+		HTTPProxies  bool     `json:"http_proxies"`
+		Fingerprint  string
+	}
+	c.mustOK("GET", "/api/settings", nil).into(t, &st)
+	if st.HTTPProxies || strings.Join(st.DefaultTypes, ",") != "tcp,udp" || !strings.HasPrefix(st.Fingerprint, "0A:0A:") {
+		t.Fatalf("IP 模式设置不符: %+v", st)
+	}
+	c.mustOK("POST", "/api/users", map[string]any{"username": "mom"})
+	var link struct {
+		Path, Pin, Fingerprint string
+	}
+	c.mustOK("POST", "/api/users/1/install-links", map[string]any{"platform": "linux"}).into(t, &link)
+	if link.Pin != "sha256//pin=" || link.Fingerprint == "" {
+		t.Fatalf("响应应带指纹: %+v", link)
+	}
+	_, body, _ := h.rawGet(link.Path, map[string]string{"User-Agent": "curl/8.5.0"})
+	if !strings.Contains(body, `PIN="sha256//pin="`) {
+		t.Fatal("脚本应带公钥指纹")
 	}
 }

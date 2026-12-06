@@ -1,12 +1,16 @@
 // probe 是部署端到端测试（test/deploy/e2e.sh）用的小工具，运行在与套装相同的网络命名空间里，
 // 所有连接都拨到 127.0.0.1（相当于 DNS 已指向本机），通过 Caddy 的 HTTPS 访问管理面板。
 // 管理员密码从环境变量 PROBE_PASSWORD 读取，不出现在命令行与输出中。
+// IP 模式：PROBE_PANEL 指定面板地址（如 https://127.0.0.1:8444），PROBE_PIN 指定证书公钥指纹（sha256//...），
+// 设置后只接受该公钥的证书，与家人端 curl --pinnedpubkey 的校验方式相同。
 package main
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,7 +22,27 @@ import (
 	"time"
 )
 
-const panel = "https://panel.e2e.test"
+var panel = envOr("PROBE_PANEL", "https://panel.e2e.test")
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+// pinCheck 只接受公钥指纹等于 PROBE_PIN 的证书（未设置时不校验，测试用 Caddy 自签证书）
+func pinCheck(cs tls.ConnectionState) error {
+	pin := os.Getenv("PROBE_PIN")
+	if pin == "" {
+		return nil
+	}
+	sum := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
+	if got := "sha256//" + base64.StdEncoding.EncodeToString(sum[:]); got != pin {
+		return fmt.Errorf("证书公钥指纹不符：%s", got)
+	}
+	return nil
+}
 
 func client() *http.Client {
 	jar, _ := cookiejar.New(nil)
@@ -28,7 +52,7 @@ func client() *http.Client {
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			// 测试用 Caddy 自签证书（local_certs）
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, VerifyConnection: pinCheck},
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				_, port, _ := net.SplitHostPort(addr)
 				return d.DialContext(ctx, network, "127.0.0.1:"+port)
@@ -142,6 +166,51 @@ func main() {
 		for _, u := range users {
 			fmt.Println(u.Username)
 		}
+	case "ipmode":
+		// IP 模式检查：设置页显示证书指纹且不提供 http 代理；用户 alice（id 1）的安装链接带公钥指纹，
+		// 脚本从本机 /dl/frpc/ 下载 frpc，且该文件可下载
+		ver, arch := os.Args[2], os.Args[3]
+		login(c)
+		var st struct {
+			HTTPProxies  bool     `json:"http_proxies"`
+			DefaultTypes []string `json:"default_types"`
+			Fingerprint  string   `json:"fingerprint"`
+		}
+		must(c, "GET", "/api/settings", nil, &st)
+		if st.HTTPProxies || st.Fingerprint == "" || strings.Join(st.DefaultTypes, ",") != "tcp,udp" {
+			fail("设置不符: %+v", st)
+		}
+		var link struct {
+			Path string `json:"path"`
+			Pin  string `json:"pin"`
+		}
+		must(c, "POST", "/api/users/1/install-links", map[string]any{"platform": "linux"}, &link)
+		if link.Pin != os.Getenv("PROBE_PIN") {
+			fail("安装链接的指纹 %q 与证书不符", link.Pin)
+		}
+		req, _ := http.NewRequest("GET", panel+link.Path, nil)
+		req.Header.Set("User-Agent", "curl/8.5.0")
+		resp, err := c.Do(req)
+		if err != nil {
+			fail("下载安装脚本: %v", err)
+		}
+		script, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		base := panel + "/dl/frpc"
+		if !strings.Contains(string(script), `PIN="`+link.Pin+`"`) || !strings.Contains(string(script), `DOWNLOAD_BASE="`+base+`"`) {
+			fail("安装脚本没有按指纹从本机下载 frpc")
+		}
+		pkg := fmt.Sprintf("%s/v%s/frp_%s_linux_%s.tar.gz", base, ver, ver, arch)
+		resp, err = c.Get(pkg)
+		if err != nil {
+			fail("下载 %s: %v", pkg, err)
+		}
+		n, _ := io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || n < 1<<20 {
+			fail("下载 %s：状态 %d，%d 字节", pkg, resp.StatusCode, n)
+		}
+		fmt.Printf("frpc=%d\n", n)
 	case "get":
 		resp, err := c.Get(os.Args[2])
 		if err != nil {

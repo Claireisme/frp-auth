@@ -1,5 +1,7 @@
 # 发布：推送 vX.Y.Z 标签时构建二进制、多架构镜像（ghcr.io），并上传 install.sh 与部署文件到 GitHub Release。
 # install.sh 中的 __REPO__ / __VERSION__ 在这里替换，用户执行的脚本因此固定指向本次发布。
+# 另附大陆服务器用的离线文件（DECISIONS 第 58、60 条）：各架构的 Docker 镜像离线包、家人设备用的 frpc 安装包。
+# 所有文件都列在 SHA256SUMS 中，镜像站同步与 install.sh 下载时据此校验。
 name: release
 
 on:
@@ -26,12 +28,16 @@ jobs:
         run: |
           mkdir -p dist
           cp bin/frp-auth-linux-amd64 bin/frp-auth-linux-arm64 dist/
-          tar -czf dist/frp-auth-deploy.tar.gz -C deploy docker-compose.yml frps.toml Caddyfile frpauth systemd
+          tar -czf dist/frp-auth-deploy.tar.gz -C deploy docker-compose.yml frps.toml Caddyfile Caddyfile.ip frpauth systemd
           sed -e 's|^REPO="__REPO__"|REPO="${{ github.repository }}"|' \
               -e 's|^VERSION="__VERSION__"|VERSION="${{ github.ref_name }}"|' \
               -e 's|__REPO__|${{ github.repository }}|g; s|__VERSION__|${{ github.ref_name }}|g' install.sh > dist/install.sh
           ! grep -q '__REPO__\|__VERSION__' dist/install.sh
-          cd dist && sha256sum * > SHA256SUMS
+
+      - name: 家人设备用的 frpc 安装包（与默认 frps 版本一致）
+        run: |
+          FRPS="$(sed -n 's/^FRPS_VERSION_DEFAULT="\(.*\)"/\1/p' install.sh)"
+          sh scripts/frpc-bundle.sh "$FRPS" dist
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -53,6 +59,18 @@ jobs:
             ${{ steps.img.outputs.name }}:${{ github.ref_name }}
             ${{ steps.img.outputs.name }}:latest
 
+      - name: Docker 镜像离线包（frp-auth + frps + caddy，按架构）
+        run: |
+          FRPS="$(sed -n 's/^FRPS_VERSION_DEFAULT="\(.*\)"/\1/p' install.sh)"
+          CADDY="$(sed -n 's/^CADDY_VERSION_DEFAULT="\(.*\)"/\1/p' install.sh)"
+          for arch in amd64 arm64; do
+            sh scripts/image-bundle.sh "$arch" "dist/frp-auth-images-$arch.tar.gz" \
+              "${{ steps.img.outputs.name }}:${{ github.ref_name }}" "fatedier/frps:$FRPS" "caddy:$CADDY"
+          done
+
+      - name: SHA256SUMS
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
       - name: 创建 Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,6 +81,8 @@ jobs:
           \`\`\`bash
           curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/install.sh | sh
           \`\`\`
+
+          大陆服务器（无法访问 GitHub）：通过镜像站安装，加 \`--region cn --mirror <镜像站>\`；没有备案域名再加 \`--mode ip\`。
 
           已安装的服务器升级：\`frpauth upgrade --version ${{ github.ref_name }}\`（失败自动回退）。
 
