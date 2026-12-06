@@ -79,3 +79,39 @@ func (c *Client) ServerInfo(ctx context.Context) (*ServerInfo, error) {
 	}
 	return &info, nil
 }
+
+// ProxyTypes 是 Dashboard 按类型分别列出的全部代理类型。
+var ProxyTypes = []string{"tcp", "udp", "http", "https", "tcpmux", "stcp", "sudp", "xtcp"}
+
+// ProxyStats 对应 /api/proxy/{type} 列表中的一项（v0.72.0 model.ProxyStatsInfo）。
+type ProxyStats struct {
+	Name            string `json:"name"`
+	Type            string `json:"-"`
+	User            string `json:"user"`
+	TodayTrafficIn  int64  `json:"todayTrafficIn"`
+	TodayTrafficOut int64  `json:"todayTrafficOut"`
+	CurConns        int64  `json:"curConns"`
+	Status          string `json:"status"`
+	Conf            struct {
+		RemotePort int `json:"remotePort"`
+	} `json:"conf"`
+}
+
+// Proxies 读取全部类型的代理（含 frps 内存中仍保留统计的离线代理）。任一类型失败即返回错误，
+// 避免用不完整的结果去校准在线状态。
+func (c *Client) Proxies(ctx context.Context) ([]ProxyStats, error) {
+	var all []ProxyStats
+	for _, t := range ProxyTypes {
+		var resp struct {
+			Proxies []ProxyStats `json:"proxies"`
+		}
+		if err := c.get(ctx, "/api/proxy/"+t, &resp); err != nil {
+			return nil, fmt.Errorf("读取 %s 代理列表失败: %w", t, err)
+		}
+		for _, p := range resp.Proxies {
+			p.Type = t
+			all = append(all, p)
+		}
+	}
+	return all, nil
+}

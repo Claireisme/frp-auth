@@ -84,3 +84,37 @@ func TestRequireLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallConfigValidation(t *testing.T) {
+	base := map[string]string{
+		"FRP_AUTH_SECURITY_SECRET_KEY":   validKey,
+		"FRP_AUTH_INSTALL_FRPC_VERSION":  "0.72.0",
+		"FRP_AUTH_INSTALL_DOWNLOAD_BASE": "https://github.com/fatedier/frp/releases/download",
+		"FRP_AUTH_INSTALL_DOCKER_IMAGE":  "fatedier/frpc",
+	}
+	cases := []struct {
+		key, val string
+		ok       bool
+	}{
+		{"FRP_AUTH_INSTALL_FRPC_VERSION", "v0.73.1", true},
+		{"FRP_AUTH_INSTALL_FRPC_VERSION", "0.73", false},
+		{"FRP_AUTH_INSTALL_DOWNLOAD_BASE", "https://mirror.example.com/frp/", true},
+		{"FRP_AUTH_INSTALL_DOWNLOAD_BASE", "https://x.com/a\"; rm -rf /", false},
+		{"FRP_AUTH_INSTALL_DOWNLOAD_BASE", "ftp://x.com", false},
+		{"FRP_AUTH_INSTALL_DOCKER_IMAGE", "ghcr.io/fatedier/frpc", true},
+		{"FRP_AUTH_INSTALL_DOCKER_IMAGE", "x y", false},
+	}
+	for _, c := range cases {
+		for k, v := range base {
+			t.Setenv(k, v)
+		}
+		t.Setenv(c.key, c.val)
+		cfg, err := Load("")
+		if (err == nil) != c.ok {
+			t.Fatalf("%s=%q：err=%v", c.key, c.val, err)
+		}
+		if err == nil && (strings.HasPrefix(cfg.Install.FrpcVersion, "v") || strings.HasSuffix(cfg.Install.DownloadBase, "/")) {
+			t.Fatalf("应规范化：%+v", cfg.Install)
+		}
+	}
+}

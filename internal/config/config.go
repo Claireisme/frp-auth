@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ type Config struct {
 	Frps     FrpsConfig     `toml:"frps"`
 	Stats    StatsConfig    `toml:"stats"`
 	Cache    CacheConfig    `toml:"cache"`
+	Install  InstallConfig  `toml:"install"`
 
 	// 以下为解析后的派生值
 	Location     *time.Location `toml:"-"`
@@ -67,6 +69,13 @@ type StatsConfig struct {
 	PollInterval string `toml:"poll_interval"`
 }
 
+// InstallConfig 是家人端一键安装用到的 frpc 下载设置（M3）。这些值会写进安装脚本，启动时严格校验。
+type InstallConfig struct {
+	FrpcVersion  string `toml:"frpc_version"`  // 安装的 frpc 版本，如 0.72.0
+	DownloadBase string `toml:"download_base"` // frp 发布包下载地址前缀，国内可换成镜像
+	DockerImage  string `toml:"docker_image"`  // NAS 用的 frpc 镜像（不含标签）
+}
+
 type CacheConfig struct {
 	RefreshInterval string `toml:"refresh_interval"`
 }
@@ -83,6 +92,11 @@ func Default() *Config {
 		},
 		Stats: StatsConfig{PollInterval: "60s"},
 		Cache: CacheConfig{RefreshInterval: "10s"},
+		Install: InstallConfig{
+			FrpcVersion:  "0.72.0",
+			DownloadBase: "https://github.com/fatedier/frp/releases/download",
+			DockerImage:  "fatedier/frpc",
+		},
 	}
 }
 
@@ -182,7 +196,30 @@ func (c *Config) finish() error {
 			return fmt.Errorf("%s 无效: %q", name, s)
 		}
 	}
+	c.Install.FrpcVersion = strings.TrimPrefix(c.Install.FrpcVersion, "v")
+	if !versionRe.MatchString(c.Install.FrpcVersion) {
+		return fmt.Errorf("install.frpc_version 无效: %q", c.Install.FrpcVersion)
+	}
+	c.Install.DownloadBase = strings.TrimSuffix(c.Install.DownloadBase, "/")
+	if !urlRe.MatchString(c.Install.DownloadBase) {
+		return fmt.Errorf("install.download_base 必须是 http(s) 地址且不含空格、引号等字符: %q", c.Install.DownloadBase)
+	}
+	if !imageRe.MatchString(c.Install.DockerImage) {
+		return fmt.Errorf("install.docker_image 无效: %q", c.Install.DockerImage)
+	}
 	return nil
+}
+
+var (
+	versionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+	urlRe     = regexp.MustCompile(`^https?://[A-Za-z0-9._~:/%-]+$`)
+	imageRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*$`)
+)
+
+// StatsPoll 返回流量采集间隔。
+func (c *Config) StatsPoll() time.Duration {
+	d, _ := time.ParseDuration(c.Stats.PollInterval)
+	return d
 }
 
 // CacheRefresh 返回缓存刷新间隔。

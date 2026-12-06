@@ -34,15 +34,51 @@ func TestLoadAndGet(t *testing.T) {
 	if err := policy.CheckVisitor(c.Get("bad"), "1.2.3.4:5", time.Now()); err == nil {
 		t.Fatal("白名单损坏时应拒绝访问")
 	}
-	// 超配额标记在重载后保留
-	c.SetOverQuota("mom", true)
-	load(c)
-	if !c.Get("mom").OverQuota {
-		t.Fatal("重载后应保留超配额标记")
+}
+
+func TestUsageAndQuota(t *testing.T) {
+	c := New()
+	users := []*model.User{
+		{ID: 1, Username: "mom", Status: "active", MonthlyQuotaBytes: 100},
+		{ID: 2, Username: "dad", Status: "active"},
 	}
-	c.SetOverQuota("mom", false)
+	c.Load(users, nil)
+	over := c.SetUsage(map[int64]int64{1: 100, 2: 1 << 40})
+	if len(over) != 1 || over[0].Username != "mom" || !c.Get("mom").OverQuota || c.Get("dad").OverQuota {
+		t.Fatalf("超配额计算错误: %v", over)
+	}
+	if again := c.SetUsage(map[int64]int64{1: 150}); len(again) != 0 {
+		t.Fatal("已超出的用户不应再次报告")
+	}
+	// 重载后按用量与新配额重新计算：调高配额立即恢复
+	users[0].MonthlyQuotaBytes = 1000
+	c.Load(users, nil)
 	if c.Get("mom").OverQuota {
-		t.Fatal("应清除超配额标记")
+		t.Fatal("调高配额后应立即恢复")
+	}
+	// 次月用量归零后恢复
+	users[0].MonthlyQuotaBytes = 100
+	c.Load(users, nil)
+	if !c.Get("mom").OverQuota {
+		t.Fatal("调低配额后应立即超出")
+	}
+	c.SetUsage(map[int64]int64{})
+	if c.Get("mom").OverQuota || c.Usage(1) != 0 {
+		t.Fatal("次月用量归零后应恢复")
+	}
+}
+
+func TestDomainOwner(t *testing.T) {
+	c := New()
+	load(c)
+	if u := c.OwnerOfSubdomain("mom-nas"); u == nil || u.Username != "mom" {
+		t.Fatal("子域名应属于 mom")
+	}
+	if u := c.OwnerOfCustomDomain("photos.example.com"); u == nil || u.Username != "mom" {
+		t.Fatal("自定义域名应属于 mom")
+	}
+	if c.OwnerOfSubdomain("nobody") != nil || c.OwnerOfCustomDomain("x.com") != nil {
+		t.Fatal("未分配的域名应返回 nil")
 	}
 }
 
@@ -90,10 +126,19 @@ func TestEvaluateNewProxyConcurrent(t *testing.T) {
 	if c.OnlineCount("mom") != 0 {
 		t.Fatal("全部关闭后在线数应为 0")
 	}
-	c.EvaluateNewProxy(policy.NewProxyInput{User: u, ProxyName: "mom.x", ProxyType: "tcp", RemotePort: 100, Now: time.Now()})
-	c.SyncOnline(map[string]map[string]int{})
-	if c.OnlineCount("mom") != 0 {
-		t.Fatal("校准后应为 0")
+	added := time.Now()
+	c.EvaluateNewProxy(policy.NewProxyInput{User: u, ProxyName: "mom.x", ProxyType: "tcp", RemotePort: 100, Now: added})
+	// 刚放行、frps 尚未登记的代理在宽限期内保留
+	c.SyncOnline(map[string]map[string]int{}, added.Add(-time.Second))
+	if c.OnlineCount("mom") != 1 {
+		t.Fatal("宽限期内的代理应保留")
+	}
+	c.SyncOnline(map[string]map[string]int{"dad": {"dad.a": 200}}, added.Add(time.Second))
+	if c.OnlineCount("mom") != 0 || c.OnlineCount("dad") != 1 {
+		t.Fatal("校准后应以 Dashboard 为准")
+	}
+	if u, p := c.OnlineUsers(); u != 1 || p != 1 {
+		t.Fatalf("在线用户/代理数 %d/%d", u, p)
 	}
 	if _, err := c.EvaluateNewProxy(policy.NewProxyInput{User: nil, Now: time.Now()}); err == nil {
 		t.Fatal("用户不存在应拒绝")

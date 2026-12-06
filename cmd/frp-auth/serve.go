@@ -18,6 +18,7 @@ import (
 	"frp-auth/internal/crypto"
 	"frp-auth/internal/frpsapi"
 	"frp-auth/internal/plugin"
+	"frp-auth/internal/stats"
 	"frp-auth/internal/store"
 	"frp-auth/internal/usersvc"
 	"frp-auth/web"
@@ -86,6 +87,12 @@ func cmdServe(path string) error {
 	if err := reloadCache(e.store, c); err != nil {
 		return fmt.Errorf("加载用户失败: %w", err)
 	}
+	frps := frpsapi.New(e.cfg.Frps.Dashboard)
+	collector := &stats.Collector{Store: e.store, Cache: c, Frps: frps, Loc: e.cfg.Location}
+	// 开始服务前先按数据库算出本月用量，避免重启后超配额用户在第一轮采集前能登录
+	if err := collector.UpdateUsage(time.Now()); err != nil {
+		return fmt.Errorf("计算本月流量失败: %w", err)
+	}
 	async := store.NewAsync(e.store, 1024)
 	defer async.Close()
 
@@ -104,6 +111,8 @@ func cmdServe(path string) error {
 	}
 	check := min(time.Second, e.cfg.CacheRefresh())
 	go cache.RunRefresher(e.cfg.CacheRefresh(), check, stop, changed, func() error { return reloadCache(e.store, c) })
+	go collector.Run(e.cfg.StatsPoll(), stop)
+	go (&stats.Maintenance{Store: e.store, Cache: c, Loc: e.cfg.Location}).Run(stop)
 	go func() {
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()
@@ -136,7 +145,7 @@ func cmdServe(path string) error {
 	}
 	adminSrv := &api.Server{
 		Cfg: e.cfg, Store: e.store, Auth: am, Users: svc, Cache: c,
-		Frps: frpsapi.New(e.cfg.Frps.Dashboard), Static: web.Dist(), Version: Version,
+		Frps: frps, Static: web.Dist(), Version: Version,
 	}
 	if adminSrv.Static == nil {
 		slog.Warn("二进制中没有内嵌前端，管理面板不可用：请先 make web 再编译")

@@ -46,6 +46,7 @@ type UserState struct {
 	VisitorCIDRs   []netip.Prefix
 	Subdomains     map[string]bool
 	CustomDomains  map[string]bool
+	MonthlyQuota   int64 // 字节，0 表示不限
 	OverQuota      bool
 }
 
