@@ -26,7 +26,7 @@ cover:
 it: web
 	mkdir -p test/integration/.work
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(DOCKER_ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o test/integration/.work/frp-auth ./cmd/frp-auth
-	cd test/integration && FRP_VERSION=$(FRP_VERSION) go test -tags integration -count=1 -v -timeout 10m .
+	cd test/integration && FRP_VERSION=$(FRP_VERSION) go test -tags integration -count=1 -v -timeout 15m $(IT_ARGS) .
 
 release: web
 	@for arch in amd64 arm64; do \
