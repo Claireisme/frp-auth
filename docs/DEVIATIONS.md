@@ -18,3 +18,5 @@
 | 12 | 插件放行后代理即在线 | 插件放行后 `RegisterProxy` 仍可能失败，且失败不发 CloseProxy | `server/control.go` `handleNewProxy` | online 以 Dashboard 校准为准 |
 | 13 | stcp 跨用户访问 | `allow_users` 为空时只允许同用户；`*` 允许所有人 | `server/proxy/proxy.go` `startVisitorListener` | 插件只允许空或自己 |
 | 14 | 流量按日归零 | `TodayCount` 按 frps 进程本地时间切日 | `pkg/util/metric/date_counter.go` | 增量算法不再依赖日期；要求两者同 TZ |
+| 15 | 带宽限制为严格上限 | frpc 限速为令牌桶，桶容量等于 1 秒额度，开头有一次突发；持续速度不超过上限 | 集成测试实测（2 MiB 平均 133%，8 MiB 平均 107%） | 验收按持续速度；README 已知限制说明 |
+| 16 | 只有 http 代理需要 Caddy 补检查 | frps vhost 与 tcp 代理共用 `proxyBindAddr`，8080 无法单独只监听回环，直连会绕过 forward_auth | frps 配置项只有一个 `proxyBindAddr` | 防火墙挡住 8080（DECISIONS 42） |

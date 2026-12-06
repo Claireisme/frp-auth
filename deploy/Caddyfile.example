@@ -1,0 +1,25 @@
+# Caddy 配置示例（SPEC 11.2）：按需证书，无需 DNS 插件。把 example.com 换成你的域名。
+{
+	email you@example.com
+	on_demand_tls {
+		# 只为已分配给某个用户的子域名 / 自定义域名签证书
+		ask http://127.0.0.1:7300/caddy/ask
+	}
+}
+
+# 管理面板（一次性安装链接 /i/... 也从这里访问）
+panel.example.com {
+	reverse_proxy 127.0.0.1:7300
+}
+
+# 家人的 http 服务：*.home.example.com 与自定义域名
+https:// {
+	tls {
+		on_demand
+	}
+	# 每个请求先问 frp-auth：账号是否可用、访问者 IP 是否在白名单内
+	forward_auth 127.0.0.1:7300 {
+		uri /caddy/auth
+	}
+	reverse_proxy 127.0.0.1:8080
+}

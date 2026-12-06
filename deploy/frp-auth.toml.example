@@ -32,3 +32,9 @@ poll_interval = "60s"
 
 [cache]
 refresh_interval = "10s"   # 兜底全量刷新；命令行修改通过 data_version 检测，1 秒内生效
+
+# 家人端一键安装（M3）：安装脚本从这里下载 frpc。国内网络可换成镜像，地址下需有 v<版本>/frp_<版本>_<系统>_<架构>.tar.gz
+[install]
+frpc_version  = "0.72.0"
+download_base = "https://github.com/fatedier/frp/releases/download"
+docker_image  = "fatedier/frpc"      # NAS 一键安装使用的镜像（标签自动取 v<frpc_version>）

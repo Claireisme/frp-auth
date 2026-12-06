@@ -219,6 +219,8 @@ frp-auth/
 | expire\_at | datetime | 默认 24 小时 |
 | used\_at | datetime 可空 | 用过一次即失效 |
 
+> v1.2 补充（M3）：platform 增加 `docker`（NAS，下载内容为 frpc.toml）；新增 `examples`（生成链接时勾选的示例代理）与 `created_at` 列。见 DECISIONS 第 36、37 条。
+
 ## 5. frps 插件接口实现规范
 
 插件是本项目的核心：frps 在 6 个时刻同步调用 `POST /handler`，frp-auth 必须在 200ms 内答复放行、拒绝或改写。所有校验逻辑写成 `internal/policy` 中的纯函数，便于单元测试。
@@ -483,6 +485,8 @@ traffic_cursor[p] = { last = cur, last_date = 今天 }
 | 数据库备份 | 每天 04:00 | `VACUUM INTO` 生成备份文件，保留最近 7 份 |
 
 所有按日期切分的逻辑使用配置文件中的 `timezone`（默认 `Asia/Shanghai`）。
+
+> v1.2 补充（M3）：数据库备份任务随 `frpauth backup / restore` 放到 M4；清理任务同时删除过期 7 天以上的安装链接（DECISIONS 第 40 条）。
 
 原“月初重置”任务已删除：本月用量每轮都从 traffic\_daily 按当月重新计算，月初自然归零，`over_quota` 随之清除；单独的重置任务反而可能与统计任务冲突。
 

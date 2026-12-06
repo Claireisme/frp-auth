@@ -16,7 +16,7 @@
 | --- | --- |
 | M1 插件核心（无界面） | ✅ 已完成 |
 | M2 管理后台 | ✅ 已完成 |
-| M3 统计与限制 | 未开始 |
+| M3 统计与限制 | ✅ 已完成 |
 | M4 部署与文档 | 未开始 |
 
 ### M1 已完成
@@ -42,17 +42,33 @@
 - **重置 token 会断开旧会话**：插件在 Ping / NewWorkConn / NewProxy / NewUserConn 中核对登录时的 token，重置后新访问连接立即被拒，旧客户端在下一次心跳（约 30 秒）被踢下线
 - 启动时与概览页检查 frps 版本，不在已测试列表中时告警
 
-### 尚未包含（按计划在后续里程碑）
+### M3 已完成
 
-- 流量统计、月配额实际生效、Dashboard 在线状态校准（M3；配额检查逻辑已就位，目前 over_quota 恒为 false）
-- http 代理的禁用 / IP 白名单即时生效：frps 对 http 不触发 NewUserConn，需 M3 的 Caddy `forward_auth`。M1 中禁用用户后，其 http 服务在客户端被踢下线（约 30 秒）后才不可访问
-- 安装脚本、Docker 部署文件、备份（M4）
+- **流量统计**：每 60 秒读取 frps Dashboard，按增量累加到每日流量；frps 重启、跨天、frps 与 frp-auth 时区不同都不会重复或丢失计数（实测误差 0.003%）
+- **月流量配额**：用量达到配额后新登录、新访问连接被拒，客户端在下一次心跳被踢；次月 1 日自动恢复；在面板调整配额立即生效；每月写一次 `quota_exceeded` 审计
+- **在线状态校准**：以 Dashboard 为准修正代理在线状态和内存中的在线集合（frps 重启、漏掉 CloseProxy 时）
+- **http 代理即时管控**：配合 Caddy `forward_auth`（`/caddy/auth`），禁用用户、访问者 IP 白名单对 http 子域名和自定义域名立即生效；`/caddy/ask` 只为已分配的域名签发按需证书
+- **概览页**：在线人数、今日 / 本月流量、近 7 天流量图、本月用量排行
+- **用户流量图**：近 30 天按日 / 近 12 个月按月，可按代理分组，附表格视图
+- **一键安装**：在「客户端配置」生成一次性安装链接（24 小时、用一次即失效，链接中不含 token）
+  - Linux / 树莓派 / macOS：一条 `curl … | sh` 命令，自动下载 frpc、写配置、注册 systemd / launchd 开机自启
+  - Windows：浏览器下载安装包，双击 `install.bat` 注册为开机自动运行的计划任务
+  - NAS：一条 `docker run` 命令
+- 定时任务：每分钟到期检查（写审计），每天 03:00 清理 90 天前的审计日志与 2 年前的流量
+
+### 尚未包含（M4）
+
+- Docker 部署文件、`install.sh`、`frpauth` 管理命令、数据库每日备份、frp 新版本检测
 
 ## 已知限制
 
 - 带宽上限作用于**每个代理**，不是每个用户
 - xtcp 为 P2P 直连，无法统计、限速或切断，默认不开放
-- 禁用 / 到期只阻止新连接；已建立的长连接与 udp 在客户端被踢下线后才断开（正常 frpc 约 30 秒，篡改过的 frpc 约 90 秒）
+- 禁用 / 到期 / 超配额只阻止新连接；已建立的长连接与 udp 在客户端被踢下线后才断开（正常 frpc 约 30 秒，篡改过的 frpc 约 90 秒）
+- **frps 的 http 端口（默认 8080）必须用防火墙挡住，只让 Caddy 访问**：frps 无法让它单独只监听回环，直连 8080 会绕过 Caddy 的白名单与禁用检查
+- 流量每 60 秒采集一次，超配额最多晚约 1 分钟生效；http 代理的流量在连接关闭后才计入
+- 限速是令牌桶：开头会瞬间发出 1 秒的额度，之后按上限匀速（下载 8 MiB 平均约为上限的 107%）
+- 一键安装需要家人的设备能访问 frp 发布包下载地址（默认 GitHub）；国内网络可在 `[install] download_base` 中换成镜像
 
 ## 本地运行
 
@@ -116,10 +132,11 @@ make test
 make cover
 ```
 
-集成测试：用 docker compose 启动真实 frps + frp-auth + 多个 frpc，逐条验证 M1 与 M2 验收项（M2 部分通过管理 API 创建用户、下载配置、启动 frpc、重置 token 等）。需要 Docker；可用 `FRP_VERSION=v0.xx.x` 指定其他 frp 版本：
+集成测试：用 docker compose 启动真实 frps + frp-auth + 多个 frpc，逐条验证 M1–M3 验收项（M2 部分通过管理 API 创建用户、下载配置、启动 frpc、重置 token 等；M3 部分另起 Caddy，实测流量误差、限速、配额、白名单、一次性安装链接与 frps 重启）。需要 Docker；可用 `FRP_VERSION=v0.xx.x` 指定其他 frp 版本，`IT_ARGS` 只跑部分用例：
 
 ```bash
 make it
+make it IT_ARGS="-run TestM3"
 ```
 
 交叉编译 linux/amd64 与 linux/arm64：
@@ -144,8 +161,10 @@ internal/usersvc/    用户管理业务层（命令行与管理 API 共用）
 internal/frpcgen/    frpc.toml 渲染
 internal/auth/       管理员设置码、登录、JWT 会话
 internal/api/        管理后台 REST API 与静态文件
-internal/frpsapi/    frps Dashboard API 客户端（版本检查）
+internal/frpsapi/    frps Dashboard API 客户端（版本检查、代理流量）
+internal/stats/      流量采集、配额维护、到期检查与定时清理
+internal/installer/  一键安装脚本与 Windows 安装包生成
 web/                 前端（Vue 3 + Vite），构建产物 web/dist 由 go:embed 内嵌
-deploy/              配置示例
+deploy/              配置示例（frp-auth、frps、Caddyfile）
 test/integration/    docker compose 集成测试
 ```
