@@ -13,7 +13,7 @@ set -eu
 # 发布时由 release 工作流替换为真实的仓库与版本号
 REPO="__REPO__"
 VERSION="__VERSION__"
-FRPS_VERSION_DEFAULT="v0.72.0"
+FRPS_VERSION_DEFAULT="v0.72.1"
 CADDY_VERSION_DEFAULT="2.8.4-alpine"
 FRPC_DOWNLOAD_BASE_DEFAULT="https://github.com/fatedier/frp/releases/download"
 # 家人设备的 frpc 安装包：随本版本发布、安装时缓存到本机（caddy/srv/frpc/），由管理面板提供下载

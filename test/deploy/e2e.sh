@@ -17,7 +17,7 @@ fi
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$ROOT/test/deploy/.work"
 HOSTC=frpauth-e2e-host
-FRPS_VERSION="${FRP_VERSION:-v0.72.0}"
+FRPS_VERSION="${FRP_VERSION:-v0.72.1}"
 ARCH="$(docker version --format '{{.Server.Arch}}')"
 export ASSUME_YES=1 FRPAUTH_HEALTH_TIMEOUT=60 FRPAUTH_DIR="$WORK/opt"
 PROBE_PASSWORD="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)"

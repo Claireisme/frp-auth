@@ -101,7 +101,7 @@ func Default() *Config {
 		Stats: StatsConfig{PollInterval: "60s"},
 		Cache: CacheConfig{RefreshInterval: "10s"},
 		Install: InstallConfig{
-			FrpcVersion:  "0.72.0",
+			FrpcVersion:  "0.72.1",
 			DownloadBase: "https://github.com/fatedier/frp/releases/download",
 			DockerImage:  "fatedier/frpc",
 		},

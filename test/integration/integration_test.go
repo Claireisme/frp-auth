@@ -114,7 +114,7 @@ func proxyBlock(name, typ string, extra string) string {
 
 func TestM1(t *testing.T) {
 	if os.Getenv("FRP_VERSION") == "" {
-		os.Setenv("FRP_VERSION", "v0.72.0")
+		os.Setenv("FRP_VERSION", "v0.72.1")
 	}
 	t.Logf("frp 版本：%s", os.Getenv("FRP_VERSION"))
 	os.RemoveAll(filepath.Join(workDir, "cfg"))

@@ -14,7 +14,7 @@ import (
 )
 
 // TestedVersions 是集成测试验证过的 frps 版本；不在列表中时只告警，不阻止运行。
-var TestedVersions = []string{"0.72.0"}
+var TestedVersions = []string{"0.72.0", "0.72.1"}
 
 // IsTested 判断版本是否在已测试列表中（忽略前缀 v）。
 func IsTested(v string) bool {

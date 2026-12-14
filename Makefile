@@ -1,5 +1,5 @@
 # frp-auth 构建脚本
-FRP_VERSION ?= v0.72.0
+FRP_VERSION ?= v0.72.1
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS     := -s -w -X main.Version=$(VERSION)
 DOCKER_ARCH ?= $(shell docker info --format '{{.Architecture}}' 2>/dev/null | sed 's/x86_64/amd64/;s/aarch64/arm64/')

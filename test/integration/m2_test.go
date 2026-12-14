@@ -103,7 +103,7 @@ func writeAPICfg(t *testing.T, cfg string, port int) {
 // TestM2 验证 SPEC 第 12 节 M2 验收项中需要真实 frps / frpc 的部分。
 func TestM2(t *testing.T) {
 	if os.Getenv("FRP_VERSION") == "" {
-		os.Setenv("FRP_VERSION", "v0.72.0")
+		os.Setenv("FRP_VERSION", "v0.72.1")
 	}
 	os.RemoveAll(filepath.Join(workDir, "cfg"))
 	os.RemoveAll(filepath.Join(workDir, "data"))
